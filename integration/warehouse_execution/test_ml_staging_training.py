@@ -107,6 +107,58 @@ def test_deferred_training_labels_filter_real_estimates_before_budgets_and_split
         con.disconnect()
 
 
+def test_training_quantile_reads_the_execution_view(tmp_path, monkeypatch):
+    pytest.importorskip("datasketches")
+    from contextlib import contextmanager
+
+    import duckdb
+
+    import terrine as tr
+    from terrine.spec import approx_quantile
+
+    path = str(tmp_path / "source.duckdb")
+    con = ibis.duckdb.connect(path)
+    try:
+        con.raw_sql("CREATE TABLE users (id VARCHAR)")
+        con.raw_sql("INSERT INTO users VALUES ('a')")
+        con.raw_sql("CREATE TABLE events (id VARCHAR, ts TIMESTAMPTZ, amount INTEGER)")
+        con.raw_sql("INSERT INTO events VALUES ('a', '2025-01-02 12:00:00+00', 7)")
+        model = Model.from_tables(
+            con,
+            units={"user": UnitSource("users", "id")},
+            events={"visit": tr.Events(
+                "events", time="ts", key="id", metrics={"spend": tr.sum("amount")},
+                complete=("2025-01-01", "2025-01-04"),
+            )},
+        )
+        training = Design(
+            "user", tr.FixedDate("2025-01-02"),
+            outcomes={"q": approx_quantile("spend", "0.5", window=("0s", "1d"))},
+        ).build(model).training_set(label="q")
+        open_study = Model._study_execution
+
+        @contextmanager
+        def change_source_after_pin(self, *args, **kwargs):
+            with open_study(self, *args, **kwargs) as study:
+                writer = duckdb.connect(path)
+                try:
+                    writer.execute("UPDATE events SET amount = 70")
+                finally:
+                    writer.close()
+                yield study
+
+        def read_label():
+            table = training.materialize(budget=Budget(strict_scan=False)).table
+            return table.select(["q", "q__complete", "q__reason"]).to_pylist()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Model, "_study_execution", change_source_after_pin)
+            assert read_label() == [{"q": 7, "q__complete": True, "q__reason": None}]
+        assert read_label() == [{"q": 70, "q__complete": True, "q__reason": None}]
+    finally:
+        con.disconnect()
+
+
 def test_training_drop_counts_labels_before_assigning_split_overlap(events_world, tmp_path):
     users = events_world.tables["users"].append_column(
         "observed_until", pa.array([None, datetime(2025, 1, 3, 18, tzinfo=UTC)])
