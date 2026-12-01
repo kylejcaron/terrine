@@ -92,8 +92,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --group dev --extra duckdb --extra snowflake
-      - run: WAREHOUSE_WORKERS=4 PYTEST_TIME='/usr/bin/time -f "terrine-pytest-cpu %U %S"' make test-snowflake
-      - run: uv run python examples/snowflake/dataset.py
+      - run: uv run --extra duckdb --extra snowflake pytest integration/warehouse_execution/test_snowflake_probe.py -n 0 -m snowflake -s
 
   # Each probe owns a scratch dataset, but queries are billed: serialize runs.
   bigquery:
