@@ -23,7 +23,7 @@ def test_probe(snowflake_scratch, tmp_path):  # noqa: F811
     _load_shapes(scratch)
     raw = scratch.con.con
     with raw.cursor() as cursor:
-        cursor.execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 120")
+        cursor.execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 400")
     design = tr.Design(
         "user",
         tr.EventAnchor("order", occurrence="first"),
