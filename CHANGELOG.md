@@ -25,6 +25,13 @@
 - The survival guide explains why `source_coverage` can refer to a unit's
   observation limit. The runtime guide distinguishes an unverifiable
   publication from a run cancelled before recovery.
+- Request survival population counts or calendar contrast evidence with
+  `Frame.materialize(include_population=True)`. Ordinary materialization
+  does not run the additional population query.
+- `terrine backup` and `terrine restore` copy one stopped, checkpointed DuckDB
+  owner with its retained inputs to a new directory and verify it against a
+  trusted digest. Historical receipts and saved plans resolve at the restored
+  owner.
 
 ## 0.1.0a4
 
@@ -45,9 +52,6 @@
   missing or incompatible fields required by their saved metadata.
 - Show static roster attribute assumptions separately from membership and
   observation bounds. Historical availability remains unknown.
-- Request survival population counts or calendar contrast evidence with
-  `Frame.materialize(include_population=True)`. Ordinary materialization
-  does not run the additional population query.
 
 ## 0.1.0a3
 
