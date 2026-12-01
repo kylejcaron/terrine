@@ -312,6 +312,28 @@ established; interpreting JSON alone never proves run ownership.
 
 Run-state transitions distinguish recoverable failure from terminal results. A `failed` run may retry only after acquiring a newer lease fencing token; an expired writer cannot resume or publish. `succeeded` and `cancelled` runs are terminal and never regress.
 
+### Optional telemetry
+
+Telemetry is off unless the owner application creates an adapter and supplies
+its own OpenTelemetry tracer and meter. The adapter needs no OpenTelemetry
+package dependency of its own and never configures an exporter or endpoint:
+
+```python
+from terrine.adapters.opentelemetry import OpenTelemetryAdapter
+
+telemetry = OpenTelemetryAdapter(tracer, meter)
+try:
+    for event in page.events:
+        telemetry.observe_event(event)
+finally:
+    telemetry.close()
+```
+
+Only allowlisted lifecycle states are projected. Attributes contain the state
+only—not run IDs, dataset names, request keys, SQL, credentials, prompts, or
+backend error text. A bounded nonblocking queue drops signals when full;
+exporter errors and stalls cannot change run results or block the owner.
+
 ## Back up and restore one owner
 
 On Linux or macOS, stop the owner, checkpoint its DuckDB database, and close
@@ -356,28 +378,6 @@ unfinished run still needs a legacy file, backup refuses with
 `terrine.runtime.backup_invalid` (`reason="legacy_retry_artifact_unbound"`).
 Finish the run in place with its compatible reader and back up again. If
 you only need the published data, export it to Parquet instead.
-
-### Optional telemetry
-
-Telemetry is off unless the owner application creates an adapter and supplies
-its own OpenTelemetry tracer and meter. The adapter needs no OpenTelemetry
-package dependency of its own and never configures an exporter or endpoint:
-
-```python
-from terrine.adapters.opentelemetry import OpenTelemetryAdapter
-
-telemetry = OpenTelemetryAdapter(tracer, meter)
-try:
-    for event in page.events:
-        telemetry.observe_event(event)
-finally:
-    telemetry.close()
-```
-
-Only allowlisted lifecycle states are projected. Attributes contain the state
-only—not run IDs, dataset names, request keys, SQL, credentials, prompts, or
-backend error text. A bounded nonblocking queue drops signals when full;
-exporter errors and stalls cannot change run results or block the owner.
 
 ## Query the exact published generation
 

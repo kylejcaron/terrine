@@ -56,7 +56,9 @@ def _open_regular(root: Path, relative: Path) -> Generator[BinaryIO]:
     if os.name != "posix" or not root.is_absolute():
         raise _INVALID.error(reason="unsupported_platform")
     path = _relative(relative.as_posix())
-    options = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    # Path-only or search-only opens need execute, not read, on each ancestor.
+    search = getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) or os.O_RDONLY
+    options = search | os.O_DIRECTORY | os.O_NOFOLLOW
     with ExitStack() as stack:
         fd = os.open(root.anchor, options)
         stack.callback(os.close, fd)

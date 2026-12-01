@@ -626,11 +626,15 @@ def test_verified_planned_request_can_start_at_restored_owner(tmp_path, monkeypa
     con.raw_sql("CHECKPOINT")
     con.disconnect()
 
-    bundle, destination = tmp_path / "bundle", tmp_path / "restored"
+    traverse_only = tmp_path / "traverse-only"
+    traverse_only.mkdir()
+    bundle, destination = tmp_path / "bundle", traverse_only / "restored"
     backed = _owner_cli("backup", state, owner.snapshot_root, bundle)
     assert backed.returncode == 0, backed.stderr
     restored = _owner_cli("restore", bundle, json.loads(backed.stdout)["digest"], destination)
     assert restored.returncode == 0, restored.stderr
+    # Owners below a searchable but unlistable directory, like a 0711 /srv, stay readable.
+    traverse_only.chmod(0o311)
     state.rename(tmp_path / "offline.duckdb")
     owner.snapshot_root.rename(tmp_path / "offline-inputs")
     con = ibis.duckdb.connect(str(destination / "owner.duckdb"))
