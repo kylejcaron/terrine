@@ -307,3 +307,32 @@ def test_calendar_contrast_uses_rows_after_all_outcome_exclusions(
     assert caught.value.code == "terrine.export.calendar_contrast_unsupported"
     assert caught.value.context["arm"] == "treated"
     assert caught.value.context["treated"] == (1, 0)
+
+
+def test_warehouse_refuses_unsupported_contrast_before_querying(calendar_frame, monkeypatch):
+    from terrine.export import CalendarContrast
+
+    frame = calendar_frame
+
+    class NoQueries:
+        name = "duckdb"
+
+        def raw_sql(self, *args, **kwargs):
+            raise pytest.fail.Exception("contrast refusal queried the warehouse")
+
+    monkeypatch.setattr(ibis, "get_backend", lambda table: NoQueries())
+    with pytest.raises(TerrineError) as caught:
+        with preflight.preflight_warehouse(
+            ibis.table(frame.table.schema),
+            roles=frame.roles,
+            columns=frame.columns,
+            provenance=frame.provenance,
+            calendar_contrast=CalendarContrast(
+                outcome="undeclared",
+                cohort=frame.table["cohort"][0].as_py(),
+                reference_period=-1,
+                comparison_periods=(0,),
+            ),
+        ):
+            raise AssertionError("warehouse export accepted an unsupported contrast")
+    assert caught.value.code == "terrine.export.calendar_contrast_unsupported"
