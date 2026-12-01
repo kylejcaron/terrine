@@ -541,7 +541,7 @@ def test_owner_backup_accepts_shared_request_key_in_two_destinations(tmp_path):
         con.disconnect()
 
 
-def test_verified_planned_request_can_start_at_restored_owner(tmp_path, monkeypatch):
+def test_verified_planned_request_can_start_at_restored_owner(tmp_path, monkeypatch, request):
     from datetime import timedelta
 
     from terrine.model import UnitSource
@@ -635,6 +635,7 @@ def test_verified_planned_request_can_start_at_restored_owner(tmp_path, monkeypa
     assert restored.returncode == 0, restored.stderr
     # Owners below a searchable but unlistable directory, like a 0711 /srv, stay readable.
     traverse_only.chmod(0o311)
+    request.addfinalizer(lambda: traverse_only.chmod(0o711))
     state.rename(tmp_path / "offline.duckdb")
     owner.snapshot_root.rename(tmp_path / "offline-inputs")
     con = ibis.duckdb.connect(str(destination / "owner.duckdb"))
