@@ -66,8 +66,6 @@ def _sf_aware_text(timestamp, format):
 class SnowflakeDialect(Dialect):
     __slots__ = ()
     has_native_asof = True
-    # NUMBER(38) sums raise on overflow, which execution reports as exact_overflow.
-    bounds_accumulations = False
     operations = frozenset(
         {
             "exact_state",

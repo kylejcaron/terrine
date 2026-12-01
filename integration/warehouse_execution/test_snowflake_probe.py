@@ -50,4 +50,5 @@ def test_probe(snowflake_scratch, tmp_path):  # noqa: F811
         for status, compiled, executed, length, text in cursor.fetchall():
             print(f"PROBE stmt status={status} compile_ms={compiled} exec_ms={executed} chars={length}")
             if compiled and compiled > 20_000:
-                print(f"PROBE_SQL BEGIN\n{text}\nPROBE_SQL END", flush=True)
+                with open("probe-cohort.sql", "w", encoding="utf-8") as handle:
+                    handle.write(text)
