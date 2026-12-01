@@ -15,6 +15,9 @@ from terrine.backends.timestamps import _UNSUPPORTED, _epoch, native_day_start, 
 
 # Sums and differences beyond 38 digits remain exact-overflow query errors.
 _EXACT = dt.Decimal(38, 0)
+_QUANTIZED = dt.Decimal(38, 9)
+# The binary64 just below 1e29: even a 17-digit conversion stays below 10**29.
+_QUANTIZED_LIMIT = 99999999999999973840964812800.0
 # Explicit formatting retains all digits independently of session output formats.
 _TEXT_FORMAT = "YYYY-MM-DD HH24:MI:SS.FF9"
 _RADIX = 10
@@ -63,6 +66,8 @@ def _sf_aware_text(timestamp, format):
 class SnowflakeDialect(Dialect):
     __slots__ = ()
     has_native_asof = True
+    # NUMBER(38) sums raise on overflow, which execution reports as exact_overflow.
+    bounds_accumulations = False
     operations = frozenset(
         {
             "exact_state",
@@ -84,6 +89,19 @@ class SnowflakeDialect(Dialect):
 
     def binary64(self, text: ir.StringValue) -> ir.FloatingValue:
         return cast(ir.FloatingValue, _try_double(text))
+
+    def quantize_float(self, value: ir.FloatingValue) -> ir.DecimalValue:
+        """Clamp inside the scale-9 domain and let Snowflake round once to scale 9.
+
+        Snowflake inlines every reference to a projected column while compiling,
+        and the portable rounding references its input about nine times; stacked
+        windows then multiply that into minutes of compilation. Clamping the
+        admitted boundary ``1e29`` to the binary64 below it moves it by under
+        ``2e-16`` relative, inside the quantization bound.
+        """
+        limit = ibis.literal(_QUANTIZED_LIMIT, type=dt.float64)
+        clamped = ibis.greatest(ibis.least(value, limit), -limit)
+        return cast(ir.DecimalValue, clamped.cast(_QUANTIZED))
 
     def wide_type(self) -> dt.DataType:
         return _EXACT

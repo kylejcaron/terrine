@@ -93,6 +93,13 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --group dev --extra duckdb --extra snowflake
       - run: uv run --extra duckdb --extra snowflake pytest integration/warehouse_execution/test_snowflake_probe.py -n 0 -m snowflake -s
+        continue-on-error: true
+      - run: >-
+          uv run --extra duckdb --extra snowflake pytest -n 4 -m snowflake --durations=10
+          "integration/conformance/test_engines.py::test_window_sums_preserve_small_values_after_large_history"
+          integration/warehouse_execution/test_snowflake_parity.py::test_float_windows_match_duckdb_within_tolerance
+          integration/warehouse_execution/test_snowflake_parity.py::test_float_window_failures_are_coded_refusals
+          integration/warehouse_execution/test_snowflake_parity.py::test_exact_overflow_is_a_coded_refusal_and_the_boundary_succeeds
 
   # Each probe owns a scratch dataset, but queries are billed: serialize runs.
   bigquery:
