@@ -276,9 +276,23 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
             flags = cast(ir.IntegerColumn, (~admitted).cast("int32"))
             withheld = cast(ir.IntegerColumn, flags.sum().over(frame)) > 0
             running = withheld.ifelse(ibis.null().cast(running.type()), running)
-        total = narrow_exact(running, scale, numeric_type) if scale is not None else running
         # Through INT: PostgreSQL cannot cast boolean to BIGINT.
         missing = table.period_value.isnull().cast("int32").sum().over(frame) > 0
+        # Project each running window once: narrowing reads its total many
+        # times, and Snowflake compiles every inlined copy of a window.
+        used = {name.casefold() for name in table.columns}
+        staged = {}
+        for stem, value in (("running", running), ("missing", missing)):
+            name = f"__terrine_{stem}"
+            while name.casefold() in used:
+                name = f"_{name}"
+            used.add(name.casefold())
+            staged[name] = value
+        table = table.mutate(**staged)
+        running_name, missing_name = staged
+        scratch += [running_name, missing_name]
+        running, missing = table[running_name], table[missing_name]
+        total = narrow_exact(running, scale, numeric_type) if scale is not None else running
         if scale is not None:
             failure_column = "failed_cumulative_exact_overflow"
             check_table = table.filter(~missing & total.isnull()).aggregate(
@@ -317,11 +331,9 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
                 )
             )
         cumulative = missing.ifelse(ibis.null().cast(total.type()), total)
-        table = table.mutate(cumulative_value=cumulative)
-        if scratch:
-            table = table.drop(*scratch)
         table = table.mutate(
-            cumulative_value_complete=~missing & table.period_value_complete.fill_null(False)
+            cumulative_value=cumulative,
+            cumulative_value_complete=~missing & table.period_value_complete.fill_null(False),
         )
         # A period's reason either explains its missing value or, beside a
         # published value, notes what it omits (``below_resolution``). The
@@ -359,6 +371,7 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
                 first_note,
             )
         )
+        table = table.drop(*scratch)
         output_columns["cumulative_value"] = replace(
             output_columns["period_value"],
             complete_column="cumulative_value_complete",
