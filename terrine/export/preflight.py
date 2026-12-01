@@ -576,6 +576,11 @@ def preflight_warehouse(
     import ibis
 
     _check_metadata(provenance)
+    contrast_complete = (
+        None
+        if calendar_contrast is None
+        else _contrast_evidence(calendar_contrast, roles, columns, provenance, table.columns)
+    )
     con = cast("Backend", ibis.get_backend(table))
     if not engine_supports(con.name, "warehouse_preflight"):
         raise _SNAPSHOT_REQUIRED.error()
@@ -633,11 +638,10 @@ def preflight_warehouse(
         _check_exclusions(excluded, drop=drop_incomplete)
         checked = table.filter(keep) if keep else table
         support = None
-        if calendar_contrast is not None:
-            complete = _contrast_evidence(
-                calendar_contrast, roles, columns, provenance, checked.columns
+        if calendar_contrast is not None and contrast_complete is not None:
+            support = _warehouse_contrast(
+                checked, calendar_contrast, contrast_complete, roles.unit
             )
-            support = _warehouse_contrast(checked, calendar_contrast, complete, roles.unit)
         yield WarehousePreflight(checked, excluded, support)
     finally:
         con.raw_sql("ROLLBACK")
