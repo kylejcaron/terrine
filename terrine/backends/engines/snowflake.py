@@ -97,8 +97,9 @@ class SnowflakeDialect(Dialect):
         admitted boundary ``1e29`` to the binary64 below it moves it by under
         ``2e-16`` relative, inside the quantization bound.
         """
-        limit = ibis.literal(_QUANTIZED_LIMIT, type=dt.float64)
-        clamped = ibis.greatest(ibis.least(value, limit), -limit)
+        upper = ibis.literal(_QUANTIZED_LIMIT, type=dt.float64)
+        lower = ibis.literal(-_QUANTIZED_LIMIT, type=dt.float64)
+        clamped = ibis.greatest(ibis.least(value, upper), lower)
         return cast(ir.DecimalValue, clamped.cast(_QUANTIZED))
 
     def wide_type(self) -> dt.DataType:

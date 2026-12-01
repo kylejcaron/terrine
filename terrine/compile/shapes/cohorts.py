@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 import ibis
 import ibis.expr.types as ir
@@ -35,7 +35,7 @@ _INVALID = RefusalSpec(
 )
 
 
-def _coefficient(value: ir.Value, scale: int) -> ir.Value:
+def _coefficient(value: Any, scale: int) -> ir.Value:
     """The exact integer coefficient of a fixed-scale decimal, read from its text."""
     decimal_text = value.cast("string")
     separator = decimal_text.find(".")
@@ -106,9 +106,10 @@ def _compile_cohorts(
     keys = ["bucket_index", "age"]
     reduction_table = per_unit.mutate(
         _entrants=(per_unit.age == 0)
-        .cast("int64")
+        .cast("int32")
         .sum()
         .over(ibis.window(group_by=per_unit.bucket_index))
+        .cast("int64")
     )
     numeric_type = per_unit._value.type()
     observed_value: ir.Value | None = None

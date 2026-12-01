@@ -32,6 +32,9 @@
   owner with its retained inputs to a new directory and verify it against a
   trusted digest. Historical receipts and saved plans resolve at the restored
   owner.
+- Snowflake compiles exact float windows and cohort summaries in seconds instead
+  of reaching its statement timeout: floats quantize with one native cast, and
+  cohort summaries read their trajectory once.
 
 ## 0.1.0a4
 
