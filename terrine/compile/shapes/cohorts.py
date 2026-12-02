@@ -33,6 +33,8 @@ _INVALID = RefusalSpec(
     "terrine.cohort.invalid_operation",
     "Cohort aggregation cannot be compiled ({reason}).",
 )
+# Group state consumed by the final projection and not published.
+_GROUP_SCRATCH = ("_rows", "_total", "_total_count", "_mean_total", "_mean_count", "_rescale")
 
 
 def _coefficient(value: Any, scale: int) -> ir.Value:
@@ -100,17 +102,11 @@ def _compile_cohorts(
         _reason=value_missing.ifelse(reason, no_reason).min(),
         _note=value_missing.ifelse(no_reason, reason).min(),
     )
-    # Each (bucket, age, unit) is one per-unit row, so a bucket's entrants are its
-    # age-0 rows. Group state is computed beside each row or in the final grouping,
-    # never joined back, so the trajectory relation is read once.
+    # Group state is computed beside each row or in the final grouping, never
+    # joined back, so the trajectory relation is read once: Snowflake compiles a
+    # relation again for every reference and every stacked layer above it.
     keys = ["bucket_index", "age"]
-    reduction_table = per_unit.mutate(
-        _entrants=(per_unit.age == 0)
-        .cast("int32")
-        .sum()
-        .over(ibis.window(group_by=per_unit.bucket_index))
-        .cast("int64")
-    )
+    reduction_table = per_unit
     numeric_type = per_unit._value.type()
     observed_value: ir.Value | None = None
     states: dict[str, ir.Value] = {}
@@ -134,12 +130,12 @@ def _compile_cohorts(
             "_total_count": reduction_table._value.notnull().cast("int32").sum(),
         }
 
-        def finish(groups: ibis.Table) -> ibis.Table:
+        def finish(groups: ibis.Table) -> dict[str, ir.Value]:
             decimal_total = narrow_exact(groups._total, scale, numeric_type)
-            return groups.mutate(
-                _observed_value=decimal_total,
-                _total_unrepresentable=(groups._total_count > 0) & decimal_total.isnull(),
-            ).drop("_total", "_total_count")
+            return {
+                "_observed_value": decimal_total,
+                "_total_unrepresentable": (groups._total_count > 0) & decimal_total.isnull(),
+            }
 
     elif grouping.statistic == "total" and numeric_type.is_floating():
         # A policy whose float arithmetic raises outside the range withholds a
@@ -158,11 +154,11 @@ def _compile_cohorts(
                 "_total_count": reduction_table._value.notnull().cast("int32").sum(),
             }
 
-            def finish(groups: ibis.Table) -> ibis.Table:
-                return groups.mutate(
-                    _observed_value=groups._total,
-                    _total_unrepresentable=(groups._total_count > 0) & groups._total.isnull(),
-                ).drop("_total", "_total_count")
+            def finish(groups: ibis.Table) -> dict[str, ir.Value]:
+                return {
+                    "_observed_value": groups._total,
+                    "_total_unrepresentable": (groups._total_count > 0) & groups._total.isnull(),
+                }
 
     elif grouping.statistic == "total":
         observed_value = reduction_table._value.sum()
@@ -182,16 +178,16 @@ def _compile_cohorts(
             "_mean_count": reduction_table._value.notnull().cast("int32").sum(),
         }
 
-        def finish(groups: ibis.Table) -> ibis.Table:
+        def finish(groups: ibis.Table) -> dict[str, ir.Value]:
             exact_total = _scaled_text(groups._mean_total, scale).try_cast("float64")
             decimal_value = exact_total / groups._mean_count.cast("float64")
-            return groups.mutate(
-                _observed_value=ibis.ifelse(
+            return {
+                "_observed_value": ibis.ifelse(
                     groups._mean_count == 0, ibis.null().cast("float64"), decimal_value
                 ),
-                _mean_unrepresentable=(groups._mean_count > 0)
+                "_mean_unrepresentable": (groups._mean_count > 0)
                 & (decimal_value.isnull() | ~float_is_finite(decimal_value)),
-            ).drop("_mean_total", "_mean_count")
+            }
 
     else:
         largest = reduction_table._value.abs().max().over(ibis.window(group_by=keys))
@@ -222,7 +218,8 @@ def _compile_cohorts(
     groups = reduction_table.group_by(*keys).aggregate(
         observable=reduction_table._complete.cast("int32").sum(),
         _value_count=reduction_table._value.notnull().cast("int32").sum(),
-        _entrants=reduction_table._entrants.min(),
+        # Each (bucket, age, unit) is one per-unit row: age-0 groups count entrants.
+        _rows=ibis._.count(),
         _mature=reduction_table._mature.max(),
         _reason=reduction_table._reason.min(),
         _note=reduction_table._note.min(),
@@ -232,19 +229,21 @@ def _compile_cohorts(
         **states,
         **({} if rescale is None else {"_rescale": rescale}),
     )
-    if finish is not None:
-        groups = finish(groups)
+    finished = {} if finish is None else finish(groups)
     if rescale is not None:
         product = dialect.float_product(groups._observed_value, groups._rescale)
-        groups = groups.mutate(
-            _observed_value=product,
-            _mean_unrepresentable=groups._mean_unrepresentable
+        finished = {
+            "_observed_value": product,
+            "_mean_unrepresentable": groups._mean_unrepresentable
             | (groups._observed_value.notnull() & product.isnull()),
-        ).drop("_rescale")
+        }
+    age_rows = cast(ir.IntegerColumn, ibis.ifelse(groups.age == 0, groups._rows, 0))
+    entrants = age_rows.sum().over(ibis.window(group_by=groups.bucket_index))
     # A bucket without entrants has no at-risk count.
     joined = groups.mutate(
-        at_risk=ibis.ifelse(groups._entrants == 0, ibis.null().cast("int64"), groups._entrants)
-    ).drop("_entrants")
+        **finished,
+        at_risk=ibis.ifelse(entrants == 0, ibis.null().cast("int64"), entrants.cast("int64")),
+    ).drop(*(name for name in _GROUP_SCRATCH if name in groups.columns))
     mature = joined._mature.fill_null(False)
     complete = (
         mature & (joined.observable == joined.at_risk) & (joined._value_count == joined.at_risk)
