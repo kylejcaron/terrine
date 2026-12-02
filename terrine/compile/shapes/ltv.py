@@ -13,7 +13,7 @@ import terrine.reasons as reason_codes
 from terrine.backends.numeric import (
     EXACT_OVERFLOW,
     FLOAT64_PRECISION,
-    exact_literal,
+    decimal_coefficient,
     exact_sum,
     float_is_finite,
     guard_accumulation,
@@ -241,13 +241,7 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
         if isinstance(numeric_type, dt.Decimal):
             scale = numeric_type.scale
             assert scale is not None
-            decimal_text = table.period_value.cast("string")
-            separator = decimal_text.find(".")
-            fractional_digits = ibis.ifelse(separator < 0, 0, decimal_text.length() - separator - 1)
-            coefficient_text = decimal_text.replace(".", "")
-            term: ir.Value = coefficient_text.rpad(
-                coefficient_text.length() + scale - fractional_digits, "0"
-            ).cast(exact_literal(0).type())
+            term: ir.Value = decimal_coefficient(table.period_value, scale)
         else:
             term = table.period_value
         # A bounding policy withholds each period's decimal coefficient or
@@ -276,9 +270,23 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
             flags = cast(ir.IntegerColumn, (~admitted).cast("int32"))
             withheld = cast(ir.IntegerColumn, flags.sum().over(frame)) > 0
             running = withheld.ifelse(ibis.null().cast(running.type()), running)
-        total = narrow_exact(running, scale, numeric_type) if scale is not None else running
         # Through INT: PostgreSQL cannot cast boolean to BIGINT.
         missing = table.period_value.isnull().cast("int32").sum().over(frame) > 0
+        # Project each running window once: narrowing reads its total many
+        # times, and Snowflake compiles every inlined copy of a window.
+        used = {name.casefold() for name in table.columns}
+        staged = {}
+        for stem, value in (("running", running), ("missing", missing)):
+            name = f"__terrine_{stem}"
+            while name.casefold() in used:
+                name = f"_{name}"
+            used.add(name.casefold())
+            staged[name] = value
+        table = table.mutate(**staged)
+        running_name, missing_name = staged
+        scratch += [running_name, missing_name]
+        running, missing = table[running_name], table[missing_name]
+        total = narrow_exact(running, scale, numeric_type) if scale is not None else running
         if scale is not None:
             failure_column = "failed_cumulative_exact_overflow"
             check_table = table.filter(~missing & total.isnull()).aggregate(
@@ -317,11 +325,9 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
                 )
             )
         cumulative = missing.ifelse(ibis.null().cast(total.type()), total)
-        table = table.mutate(cumulative_value=cumulative)
-        if scratch:
-            table = table.drop(*scratch)
         table = table.mutate(
-            cumulative_value_complete=~missing & table.period_value_complete.fill_null(False)
+            cumulative_value=cumulative,
+            cumulative_value_complete=~missing & table.period_value_complete.fill_null(False),
         )
         # A period's reason either explains its missing value or, beside a
         # published value, notes what it omits (``below_resolution``). The
@@ -359,6 +365,7 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
                 first_note,
             )
         )
+        table = table.drop(*scratch)
         output_columns["cumulative_value"] = replace(
             output_columns["period_value"],
             complete_column="cumulative_value_complete",

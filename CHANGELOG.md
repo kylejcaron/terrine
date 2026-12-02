@@ -32,6 +32,10 @@
   owner with its retained inputs to a new directory and verify it against a
   trusted digest. Historical receipts and saved plans resolve at the restored
   owner.
+- Exact float windows, cumulative trajectories and cohort summaries on Snowflake
+  no longer reach its statement timeout while compiling. Floats quantize with
+  one native cast, decimals narrow by an exact NUMBER product, running totals
+  are computed once, and cohort summaries read their trajectory once.
 
 ## 0.1.0a4
 

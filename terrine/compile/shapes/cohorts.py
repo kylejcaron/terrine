@@ -13,7 +13,7 @@ from terrine.backends.numeric import (
     EXACT_OVERFLOW,
     FLOAT64_PRECISION,
     _scaled_text,
-    exact_literal,
+    decimal_coefficient,
     exact_sum,
     float_is_finite,
     guard_accumulation,
@@ -33,6 +33,8 @@ _INVALID = RefusalSpec(
     "terrine.cohort.invalid_operation",
     "Cohort aggregation cannot be compiled ({reason}).",
 )
+# Group state consumed by the final projection and not published.
+_GROUP_SCRATCH = ("_rows", "_total", "_total_count", "_mean_total", "_mean_count", "_rescale")
 
 
 def compile_cohorts(
@@ -74,18 +76,9 @@ def _compile_cohorts(
     carry = elapsed_nanos // 1_000_000_000
     quotient = (elapsed_seconds + carry) // grouping.bucket.seconds
     table = table.mutate(bucket_index=quotient.cast("int64"))
-    entrants = (
-        table.filter(table.age == 0)
-        .select(
-            bucket_index=table.bucket_index,
-            unit=table.unit,
-        )
-        .distinct()
-    )
-    risk = entrants.group_by("bucket_index").aggregate(at_risk=ibis._.count())
     # One first-event anchor per unit makes each (bucket, age, unit) a single row,
-    # and later joined state is constant per group, so min() selects that value;
-    # unlike FIRST it exists on every backend. Reasons choose deterministically.
+    # so min() selects that row's value; unlike FIRST it exists on every backend.
+    # Reasons choose deterministically.
     # A reason beside a missing value explains it; one beside a published value
     # notes what it omits (``below_resolution``), so the two are kept apart.
     no_reason = ibis.null().cast("string")
@@ -98,116 +91,98 @@ def _compile_cohorts(
         _reason=value_missing.ifelse(reason, no_reason).min(),
         _note=value_missing.ifelse(no_reason, reason).min(),
     )
-    numeric_type = per_unit._value.type()
+    # Group state is computed beside each row or in the final grouping, never
+    # joined back, so the trajectory relation is read once: Snowflake compiles a
+    # relation again for every reference and every stacked layer above it.
+    keys = ["bucket_index", "age"]
     reduction_table = per_unit
+    numeric_type = per_unit._value.type()
+    observed_value: ir.Value | None = None
+    states: dict[str, ir.Value] = {}
     total_failure = None
     mean_failure = None
     rescale = None
+    finish = None
     if grouping.statistic == "total" and numeric_type.is_decimal():
         scale = numeric_type.scale
         assert scale is not None
-        keys = ["bucket_index", "age"]
-        exact_type = exact_literal(0).type()
-        total_inputs = per_unit
-        decimal_text = total_inputs._value.cast("string")
-        separator = decimal_text.find(".")
-        fractional_digits = ibis.ifelse(separator < 0, 0, decimal_text.length() - separator - 1)
-        coefficient_text = decimal_text.replace(".", "")
-        exact_coefficient = coefficient_text.rpad(
-            coefficient_text.length() + scale - fractional_digits, "0"
-        ).cast(exact_type)
         # A fixed-precision policy withholds a partition's coefficients before
         # the backend adds them when their magnitudes may leave the domain; the
         # NULL total then reports the overflow.
-        total_inputs, exact_coefficient, admitted = guard_accumulation(
-            total_inputs, exact_coefficient, partition=keys
+        reduction_table, exact_coefficient, admitted = guard_accumulation(
+            reduction_table, decimal_coefficient(reduction_table._value, scale), partition=keys
         )
         # Booleans count through INT: PostgreSQL cannot cast boolean to BIGINT, and
         # its SUM(integer) is BIGINT where SUM(bigint) would be NUMERIC.
-        total_state = total_inputs.group_by(*keys).aggregate(
-            _total=exact_sum(exact_coefficient, admitted=admitted is not None),
-            _total_count=total_inputs._value.notnull().cast("int32").sum(),
-        )
-        decimal_total = narrow_exact(total_state._total, scale, numeric_type)
-        total_state = total_state.mutate(
-            _total_value=decimal_total,
-            _total_unrepresentable=(total_state._total_count > 0) & decimal_total.isnull(),
-        )
-        reduction_table = per_unit.left_join(total_state, keys)
-        observed_value = reduction_table._total_value.min()
-        total_failure = reduction_table._total_unrepresentable.min()
+        states = {
+            "_total": exact_sum(exact_coefficient, admitted=admitted is not None),
+            "_total_count": reduction_table._value.notnull().cast("int32").sum(),
+        }
+
+        def finish(groups: ibis.Table) -> dict[str, ir.Value]:
+            decimal_total = narrow_exact(groups._total, scale, numeric_type)
+            return {
+                "_observed_value": decimal_total,
+                "_total_unrepresentable": (groups._total_count > 0) & decimal_total.isnull(),
+            }
+
     elif grouping.statistic == "total" and numeric_type.is_floating():
-        keys = ["bucket_index", "age"]
         # A policy whose float arithmetic raises outside the range withholds a
         # partition's binary64 values before the backend adds them when their
         # magnitudes may leave half of it; the NULL total then reports the
         # overflow. Other policies sum directly and check the result finite.
-        total_inputs, guarded, admitted = guard_accumulation(
-            per_unit, per_unit._value, partition=keys
+        guarded_table, guarded, admitted = guard_accumulation(
+            reduction_table, reduction_table._value, partition=keys
         )
         if admitted is None:
-            observed_value = per_unit._value.sum()
+            observed_value = reduction_table._value.sum()
         else:
-            total_state = total_inputs.group_by(*keys).aggregate(
-                _total=cast(ir.FloatingColumn, guarded).sum(),
-                _total_count=total_inputs._value.notnull().cast("int32").sum(),
-            )
-            total_state = total_state.mutate(
-                _total_unrepresentable=(total_state._total_count > 0) & total_state._total.isnull()
-            )
-            reduction_table = per_unit.left_join(total_state, keys)
-            observed_value = reduction_table._total.min()
-            total_failure = reduction_table._total_unrepresentable.min()
+            reduction_table = guarded_table
+            states = {
+                "_total": cast(ir.FloatingColumn, guarded).sum(),
+                "_total_count": reduction_table._value.notnull().cast("int32").sum(),
+            }
+
+            def finish(groups: ibis.Table) -> dict[str, ir.Value]:
+                return {
+                    "_observed_value": groups._total,
+                    "_total_unrepresentable": (groups._total_count > 0) & groups._total.isnull(),
+                }
+
     elif grouping.statistic == "total":
-        observed_value = per_unit._value.sum()
+        observed_value = reduction_table._value.sum()
     elif numeric_type.is_integer():
         observed_value = (
-            per_unit._value.cast("decimal(38, 0)").sum()
-            / per_unit._value.notnull().cast("int32").sum()
+            reduction_table._value.cast("decimal(38, 0)").sum()
+            / reduction_table._value.notnull().cast("int32").sum()
         )
     elif numeric_type.is_decimal():
         scale = numeric_type.scale
         assert scale is not None
-        keys = ["bucket_index", "age"]
-        exact_type = exact_literal(0).type()
-        exact_count = per_unit._value.notnull().cast("int32").sum()
-        counts = per_unit.group_by(*keys).aggregate(_mean_count=exact_count)
-        mean_inputs = per_unit.left_join(counts, keys)
-        decimal_text = mean_inputs._value.cast("string")
-        separator = decimal_text.find(".")
-        fractional_digits = ibis.ifelse(separator < 0, 0, decimal_text.length() - separator - 1)
-        coefficient_text = decimal_text.replace(".", "")
-        exact_coefficient = coefficient_text.rpad(
-            coefficient_text.length() + scale - fractional_digits, "0"
-        ).cast(exact_type)
-        mean_inputs, exact_coefficient, admitted = guard_accumulation(
-            mean_inputs, exact_coefficient, partition=keys
+        reduction_table, exact_coefficient, admitted = guard_accumulation(
+            reduction_table, decimal_coefficient(reduction_table._value, scale), partition=keys
         )
-        mean_state = mean_inputs.group_by(*keys).aggregate(
-            _mean_total=exact_sum(exact_coefficient, admitted=admitted is not None),
-            _mean_count=mean_inputs._mean_count.min(),
-        )
-        exact_total = _scaled_text(mean_state._mean_total, scale).try_cast("float64")
-        decimal_value = exact_total / mean_state._mean_count.cast("float64")
-        mean_state = mean_state.mutate(
-            _mean_value=ibis.ifelse(
-                mean_state._mean_count == 0,
-                ibis.null().cast("float64"),
-                decimal_value,
-            ),
-            _mean_unrepresentable=(mean_state._mean_count > 0)
-            & (decimal_value.isnull() | ~float_is_finite(decimal_value)),
-        )
-        reduction_table = per_unit.left_join(mean_state, keys)
-        observed_value = reduction_table._mean_value.min()
-        mean_failure = reduction_table._mean_unrepresentable.min()
+        states = {
+            "_mean_total": exact_sum(exact_coefficient, admitted=admitted is not None),
+            "_mean_count": reduction_table._value.notnull().cast("int32").sum(),
+        }
+
+        def finish(groups: ibis.Table) -> dict[str, ir.Value]:
+            exact_total = _scaled_text(groups._mean_total, scale).try_cast("float64")
+            decimal_value = exact_total / groups._mean_count.cast("float64")
+            return {
+                "_observed_value": ibis.ifelse(
+                    groups._mean_count == 0, ibis.null().cast("float64"), decimal_value
+                ),
+                "_mean_unrepresentable": (groups._mean_count > 0)
+                & (decimal_value.isnull() | ~float_is_finite(decimal_value)),
+            }
+
     else:
-        scales = per_unit.group_by("bucket_index", "age").aggregate(
-            _scale=per_unit._value.abs().max()
-        )
-        scaled = per_unit.left_join(scales, ["bucket_index", "age"])
-        reduction_table = scaled.mutate(
-            _scale=ibis.ifelse(scaled._scale == 0.0, 1.0, scaled._scale),
+        largest = reduction_table._value.abs().max().over(ibis.window(group_by=keys))
+        reduction_table = reduction_table.mutate(_scale=largest)
+        reduction_table = reduction_table.mutate(
+            _scale=ibis.ifelse(reduction_table._scale == 0.0, 1.0, reduction_table._scale),
         )
         if dialect.bounds_float_arithmetic:
             # A policy whose float arithmetic raises on underflow withholds the
@@ -229,25 +204,35 @@ def _compile_cohorts(
         mean_failure = ibis.literal(False)
     if total_failure is None:
         total_failure = ibis.literal(False)
-    groups = reduction_table.group_by("bucket_index", "age").aggregate(
+    groups = reduction_table.group_by(*keys).aggregate(
         observable=reduction_table._complete.cast("int32").sum(),
         _value_count=reduction_table._value.notnull().cast("int32").sum(),
-        _observed_value=observed_value,
+        # Each (bucket, age, unit) is one per-unit row: age-0 groups count entrants.
+        _rows=ibis._.count(),
         _mature=reduction_table._mature.max(),
         _reason=reduction_table._reason.min(),
         _note=reduction_table._note.min(),
         _mean_unrepresentable=mean_failure,
         _total_unrepresentable=total_failure,
+        **({} if observed_value is None else {"_observed_value": observed_value}),
+        **states,
         **({} if rescale is None else {"_rescale": rescale}),
     )
+    finished = {} if finish is None else finish(groups)
     if rescale is not None:
         product = dialect.float_product(groups._observed_value, groups._rescale)
-        groups = groups.mutate(
-            _observed_value=product,
-            _mean_unrepresentable=groups._mean_unrepresentable
+        finished = {
+            "_observed_value": product,
+            "_mean_unrepresentable": groups._mean_unrepresentable
             | (groups._observed_value.notnull() & product.isnull()),
-        ).drop("_rescale")
-    joined = groups.left_join(risk, "bucket_index")
+        }
+    age_rows = cast(ir.IntegerColumn, ibis.ifelse(groups.age == 0, groups._rows, 0))
+    entrants = age_rows.sum().over(ibis.window(group_by=groups.bucket_index))
+    # A bucket without entrants has no at-risk count.
+    joined = groups.mutate(
+        **finished,
+        at_risk=ibis.ifelse(entrants == 0, ibis.null().cast("int64"), entrants.cast("int64")),
+    ).drop(*(name for name in _GROUP_SCRATCH if name in groups.columns))
     mature = joined._mature.fill_null(False)
     complete = (
         mature & (joined.observable == joined.at_risk) & (joined._value_count == joined.at_risk)

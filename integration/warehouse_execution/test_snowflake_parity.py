@@ -113,13 +113,17 @@ def test_exact_overflow_is_a_coded_refusal_and_the_boundary_succeeds(snowflake_s
     _load_windows(scratch, amount_type="NUMBER(38, 0)")
     model = windows._model(scratch.con, tmp_path, "snowflake")
     design = windows._design(spend=tr.agg("spend", window=("-30d", "0s")))
-    big = 10**38 - 1
+    # NUMBER(38) sums are withheld by a binary64 magnitude bound that keeps a
+    # relative margin of about (2n + 4)·2**-53 below 10**38 (Dialect.admits_accumulation).
+    near = 10**38 - 10**24
     scratch.sql(
-        f"INSERT INTO events VALUES ('d', '2025-01-01 00:00:00 +0000', 0, {big - 1}, 1.0, NULL), "
+        f"INSERT INTO events VALUES ('d', '2025-01-01 00:00:00 +0000', 0, {near - 1}, 1.0, NULL), "
         "('d', '2025-01-01 01:00:00 +0000', 0, 1, 1.0, NULL)"
     )
-    assert {row["unit"]: row["spend"] for row in windows._rows(model, design)}["d"] == Decimal(big)
-    scratch.sql("INSERT INTO events VALUES ('d', '2025-01-01 02:00:00 +0000', 0, 1, 1.0, NULL)")
+    assert {row["unit"]: row["spend"] for row in windows._rows(model, design)}["d"] == Decimal(near)
+    scratch.sql(
+        f"INSERT INTO events VALUES ('d', '2025-01-01 02:00:00 +0000', 0, {10**24}, 1.0, NULL)"
+    )
     with pytest.raises(TerrineError) as error:
         windows._rows(model, design)
     assert error.value.code == "terrine.temporal.exact_overflow"
