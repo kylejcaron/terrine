@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import cast
 
 import ibis
 import ibis.expr.types as ir
@@ -13,7 +13,7 @@ from terrine.backends.numeric import (
     EXACT_OVERFLOW,
     FLOAT64_PRECISION,
     _scaled_text,
-    exact_literal,
+    decimal_coefficient,
     exact_sum,
     float_is_finite,
     guard_accumulation,
@@ -35,17 +35,6 @@ _INVALID = RefusalSpec(
 )
 # Group state consumed by the final projection and not published.
 _GROUP_SCRATCH = ("_rows", "_total", "_total_count", "_mean_total", "_mean_count", "_rescale")
-
-
-def _coefficient(value: Any, scale: int) -> ir.Value:
-    """The exact integer coefficient of a fixed-scale decimal, read from its text."""
-    decimal_text = value.cast("string")
-    separator = decimal_text.find(".")
-    fractional_digits = ibis.ifelse(separator < 0, 0, decimal_text.length() - separator - 1)
-    coefficient_text = decimal_text.replace(".", "")
-    return coefficient_text.rpad(coefficient_text.length() + scale - fractional_digits, "0").cast(
-        exact_literal(0).type()
-    )
 
 
 def compile_cohorts(
@@ -121,7 +110,7 @@ def _compile_cohorts(
         # the backend adds them when their magnitudes may leave the domain; the
         # NULL total then reports the overflow.
         reduction_table, exact_coefficient, admitted = guard_accumulation(
-            reduction_table, _coefficient(reduction_table._value, scale), partition=keys
+            reduction_table, decimal_coefficient(reduction_table._value, scale), partition=keys
         )
         # Booleans count through INT: PostgreSQL cannot cast boolean to BIGINT, and
         # its SUM(integer) is BIGINT where SUM(bigint) would be NUMERIC.
@@ -171,7 +160,7 @@ def _compile_cohorts(
         scale = numeric_type.scale
         assert scale is not None
         reduction_table, exact_coefficient, admitted = guard_accumulation(
-            reduction_table, _coefficient(reduction_table._value, scale), partition=keys
+            reduction_table, decimal_coefficient(reduction_table._value, scale), partition=keys
         )
         states = {
             "_mean_total": exact_sum(exact_coefficient, admitted=admitted is not None),

@@ -13,7 +13,7 @@ import terrine.reasons as reason_codes
 from terrine.backends.numeric import (
     EXACT_OVERFLOW,
     FLOAT64_PRECISION,
-    exact_literal,
+    decimal_coefficient,
     exact_sum,
     float_is_finite,
     guard_accumulation,
@@ -241,13 +241,7 @@ def compile_ltv(design: Design, model: Model) -> CompiledStudy:
         if isinstance(numeric_type, dt.Decimal):
             scale = numeric_type.scale
             assert scale is not None
-            decimal_text = table.period_value.cast("string")
-            separator = decimal_text.find(".")
-            fractional_digits = ibis.ifelse(separator < 0, 0, decimal_text.length() - separator - 1)
-            coefficient_text = decimal_text.replace(".", "")
-            term: ir.Value = coefficient_text.rpad(
-                coefficient_text.length() + scale - fractional_digits, "0"
-            ).cast(exact_literal(0).type())
+            term: ir.Value = decimal_coefficient(table.period_value, scale)
         else:
             term = table.period_value
         # A bounding policy withholds each period's decimal coefficient or

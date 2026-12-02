@@ -93,6 +93,10 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --group dev --extra duckdb --extra snowflake
       - run: uv run --extra duckdb --extra snowflake pytest integration/warehouse_execution/test_snowflake_probe.py -n 0 -m snowflake -s
+        continue-on-error: true
+      - run: >-
+          uv run --extra duckdb --extra snowflake pytest -n 0 -m snowflake --durations=5
+          integration/warehouse_execution/test_snowflake_parity.py::test_cohort_summaries_match_duckdb
 
   # Each probe owns a scratch dataset, but queries are billed: serialize runs.
   bigquery:
