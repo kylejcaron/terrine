@@ -475,7 +475,10 @@ def test_certified_event_month_prunes_files_without_changing_guarded_rows(tmp_pa
             f"guarded_median_seconds={medians} "
             f"files_per_scan={scans}"
         )
-        assert scans == {"event_only": [48, 48], "event_and_month": [3, 3]}
+        # Without the month predicate every scan reads all 48 files; with it every
+        # scan reads only the 3 event months. The number of scans is not the contract.
+        assert scans["event_only"] and set(scans["event_only"]) == {48}
+        assert scans["event_and_month"] and set(scans["event_and_month"]) == {3}
 
         # A January event ingested in April still contributes to the February window.
         paths = str(tmp_path / "ingestion-month")

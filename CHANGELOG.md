@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0a5
 
 - Ambiguous event-column bindings now refuse instead of silently using another
   column's values. Event sequences preserve the configured event ID and reject
