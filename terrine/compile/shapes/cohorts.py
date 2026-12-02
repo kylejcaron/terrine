@@ -77,8 +77,8 @@ def _compile_cohorts(
     quotient = (elapsed_seconds + carry) // grouping.bucket.seconds
     table = table.mutate(bucket_index=quotient.cast("int64"))
     # One first-event anchor per unit makes each (bucket, age, unit) a single row,
-    # and later joined state is constant per group, so min() selects that value;
-    # unlike FIRST it exists on every backend. Reasons choose deterministically.
+    # so min() selects that row's value; unlike FIRST it exists on every backend.
+    # Reasons choose deterministically.
     # A reason beside a missing value explains it; one beside a published value
     # notes what it omits (``below_resolution``), so the two are kept apart.
     no_reason = ibis.null().cast("string")
