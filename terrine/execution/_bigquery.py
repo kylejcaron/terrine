@@ -342,8 +342,10 @@ def owned_session(con: Any) -> BigQuerySession:
         )
         defaults = caller.default_query_job_config
         if defaults is not None:
-            # The client library stores a cap of None as the text "None".
-            if defaults.maximum_bytes_billed is not None:
+            # The client library stores an explicit cap of None as the text "None",
+            # which its own property cannot read back.
+            cap = defaults.to_api_repr().get("query", {}).get("maximumBytesBilled")
+            if cap not in (None, "None"):
                 config.maximum_bytes_billed = defaults.maximum_bytes_billed
             config.labels = defaults.labels
         client.default_query_job_config = config

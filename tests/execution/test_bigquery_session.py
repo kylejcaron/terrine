@@ -247,10 +247,14 @@ def test_closing_bigquery_batches_releases_the_download_without_draining(monkeyp
             {"maximum_bytes_billed": 10**9, "labels": {"team": "growth"}},
             (10**9, {"team": "growth"}),
         ),
+        (
+            {"maximum_bytes_billed": None, "labels": {"team": "growth"}},
+            (None, {"team": "growth"}),
+        ),
         ({}, (None, {})),
         (None, (None, {})),
     ],
-    ids=["set", "unset", "no_defaults"],
+    ids=["set", "explicit_none", "unset", "no_defaults"],
 )
 def test_reads_keep_the_callers_cap_and_labels(monkeypatch, settings, expected):
     from google.cloud import bigquery as bq
