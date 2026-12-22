@@ -17,9 +17,11 @@
   both before. If your client already sets a cap, a query over it now fails with
   BigQuery's own error. See
   [Limit and inspect warehouse queries](docs/guides/cost-and-residency.md#limit-and-inspect-warehouse-queries).
-- Null and duplicate keys in an event, fact or roster table are now checked in
-  one query instead of several, so builds submit fewer warehouse statements.
-  Refusals are unchanged.
+- Builds submit fewer warehouse statements. Null and duplicate keys in an event,
+  fact or roster table are checked in one query instead of several, and a check
+  that several parts of a design share runs once. Counted offline for BigQuery on
+  small example designs, an event panel drops from 7 statements to 4, a survival
+  design from 11 to 7 and an event sequence from 13 to 6. Refusals are unchanged.
 - When a warehouse query fails, the original exception now carries a note naming
   the statement that failed. Set the `terrine.sql` logger to `DEBUG` to record
   the SQL that Terrine submits.
