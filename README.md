@@ -145,9 +145,9 @@ validation = modeling.loc[modeling["__terrine_split"].eq("validation")]
 <!-- --8<-- [end:train-validate] -->
 
 Inspect `training.assumptions` before exporting. A January 31 order inserted
-later can appear in a complete February 1 feature window. Here `entered_at`
-keeps a customer who joined on February 20 out of the February 1 rows; without
-it, they would get one. See
+later can appear in a complete February 1 feature window. Bind `entered_at`:
+without it, a customer who joined on February 20 would still get a February 1
+row. See
 [what to check before training](https://github.com/kylejcaron/terrine/blob/main/docs/guides/ml-staging.md#training-data).
 
 Rows are split by `t0`, but a label window that crosses its split cutoff is
