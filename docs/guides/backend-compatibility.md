@@ -528,7 +528,9 @@ in the DuckDB runtime).
 Each materialization opens a private session on a new client built from the
 caller's credentials and project and runs `BEGIN TRANSACTION` there, so every
 query sees one snapshot of the tables it reads. Study queries do not use the
-caller's session or job configuration.
+caller's session. From the caller's default job configuration they keep only the
+`maximum_bytes_billed` cap and the labels; see
+[Limit and inspect warehouse queries](cost-and-residency.md#limit-and-inspect-warehouse-queries).
 
 Model binding and `catalog.required_relations(con)` check the entire declared
 catalog. Materialization and bounded preview recheck only the study's sources,

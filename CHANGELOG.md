@@ -12,6 +12,17 @@
   saved requests before executing or replaying them. A refresh rebuilds instead
   of reusing a revision-3 generation. Historical generations remain readable
   with their original values.
+- **Behavior change on BigQuery:** reads now keep the `maximum_bytes_billed` cap
+  and the labels from the client's `default_query_job_config`. Terrine ignored
+  both before. If your client already sets a cap, a query over it now fails with
+  BigQuery's own error. See
+  [Limit and inspect warehouse queries](docs/guides/cost-and-residency.md#limit-and-inspect-warehouse-queries).
+- Null and duplicate keys in an event, fact or roster table are now checked in
+  one query instead of several, so builds submit fewer warehouse statements.
+  Refusals are unchanged.
+- When a warehouse query fails, the original exception now carries a note naming
+  the statement that failed. Set the `terrine.sql` logger to `DEBUG` to record
+  the SQL that Terrine submits.
 
 ## 0.1.0a5
 
