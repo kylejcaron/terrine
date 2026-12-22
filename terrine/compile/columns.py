@@ -27,9 +27,10 @@ from terrine.compile._asof import compile_asof
 from terrine.compile._predicates import CompiledValue, compile_predicate
 from terrine.compile.anchors import (
     AnchorTable,
-    _null_check,
+    _event_id_check,
+    _event_key_check,
     _precision_check,
-    _unique_checks,
+    _uncovered,
     _utc_column,
     compile_anchors,
 )
@@ -533,14 +534,12 @@ def compile_columns(
             histories = {}
             source_checks[source_name] = []
             if source.row_key is not None:
-                key_checks = tuple(
-                    replace(
-                        check,
-                        context=(*check.context, ("source", source.name), ("key", source.row_key)),
-                    )
-                    for check in _unique_checks(raw, source.row_key, "event")
+                key_check = _event_id_check(
+                    raw, source.row_key, ("source", source.name), ("key", source.row_key)
                 )
-                source_checks[source_name].append(_FactKeyValidation(AnchorTable(raw, key_checks)))
+                source_checks[source_name].append(
+                    _FactKeyValidation(AnchorTable(raw, (key_check,)))
+                )
             for dimension in source.dimensions:
                 history = model._relation(dimension.relation)
                 histories[dimension.name] = history
@@ -611,16 +610,11 @@ def compile_columns(
         identity = selector_identity_columns.get(source.name)
         if source.name not in checked_selector_sources:
             checked_selector_sources.add(source.name)
+            check = _event_key_check(events, "_unit", "_timestamp", identity)
+            # Joined history can repeat events, which this check reports as duplicate IDs.
             selector_identity_checks.extend(
-                (
-                    _null_check(events, "_unit", "null_event_unit"),
-                    _null_check(events, "_timestamp", "null_event_timestamp"),
-                )
+                (check,) if source.dimensions else _uncovered(anchors, source.name, check)
             )
-            if identity is not None:
-                selector_identity_checks.extend(
-                    _unique_checks(events, identity, "event", scope=("_unit",))
-                )
         property_found = None
         if selector.label_property is not None:
             binding = source.properties.get(selector.label_property)
@@ -1620,7 +1614,7 @@ def compile_columns(
             )
         )
     if selector_identity_checks:
-        anchors = AnchorTable(anchors.table, (*anchors._checks, *selector_identity_checks))
+        anchors = replace(anchors, _checks=(*anchors._checks, *selector_identity_checks))
     return CompiledStudy(
         retained,
         audit,

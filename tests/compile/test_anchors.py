@@ -356,6 +356,64 @@ def test_event_ids_may_be_reused_across_units(native_model):
     ]
 
 
+_KEY_PROBLEMS = [
+    (None, None, None),
+    ("a", None, None),
+    ("a", datetime(2025, 1, 2, tzinfo=UTC), None),
+    ("a", datetime(2025, 1, 2, tzinfo=UTC), "x"),
+    ("a", datetime(2025, 1, 2, tzinfo=UTC), "x"),
+]
+
+
+@pytest.mark.parametrize(
+    ("event_ids", "problems", "check_key"),
+    [
+        ({"events": "event_id"}, _KEY_PROBLEMS, "null_event_unit"),
+        ({"events": "event_id"}, _KEY_PROBLEMS[1:], "null_event_timestamp"),
+        ({"events": "event_id"}, _KEY_PROBLEMS[2:], "null_event_id"),
+        ({"events": "event_id"}, _KEY_PROBLEMS[3:], "duplicate_event_id"),
+        ({"events": "event_id"}, [], None),
+        ({}, _KEY_PROBLEMS[:1] * 2, "null_event_unit"),
+    ],
+)
+def test_event_key_problems_are_reported_in_order(native_model, event_ids, problems, check_key):
+    con = native_model.con
+    con.raw_sql("DELETE FROM events")
+    if problems:
+        units, times, ids = zip(*problems, strict=True)
+        con.insert(
+            "events",
+            pa.table(
+                {
+                    "ts": pa.array(times, type=pa.timestamp("us", tz="UTC")),
+                    "user_id": pa.array(units, type=pa.string()),
+                    "occurred": [1] * len(problems),
+                    "event_id": pa.array(ids, type=pa.string()),
+                }
+            ),
+        )
+    # Without a roster, only the event keys and the anchor identity are checked.
+    model = Model.from_catalog(
+        native_model.catalog, con=con, readiness=native_model.readiness, event_ids=event_ids
+    )
+    anchors = compile_anchors(Design(unit="user", anchor=EventAnchor("occurred", "first")), model)
+    executed = []
+
+    def execute(query):
+        executed.append(query)
+        return con.to_pyarrow(query)
+
+    if check_key is None:
+        anchors.validate(execute=execute)
+        assert len(executed) == 2
+        return
+    with pytest.raises(TerrineError) as error:
+        anchors.validate(execute=execute)
+    assert error.value.code == "terrine.compile.anchor_integrity"
+    assert error.value.context == {"check_key": check_key}
+    assert len(executed) == 1
+
+
 def test_duplicate_candidate_identity_refuses_without_configured_event_ids(native_model):
     model = Model.from_catalog(
         native_model.catalog,

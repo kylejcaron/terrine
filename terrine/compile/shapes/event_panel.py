@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import ibis
 
-from terrine.compile.anchors import AnchorTable, compile_anchors
+from terrine.compile.anchors import compile_anchors
 from terrine.compile.columns import CompiledStudy, compile_columns
 from terrine.spec._columns import EVENT_PANEL
 from terrine.spec.design import Design
@@ -42,5 +44,5 @@ def compile_event_panel(
     table = expanded[0]
     for period_table in expanded[1:]:
         table = table.union(period_table, distinct=False)
-    anchors = AnchorTable(table, parent._checks)
+    anchors = replace(parent, table=table)
     return compile_columns(design, model, _anchor_table=anchors)
