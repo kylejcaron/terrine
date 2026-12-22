@@ -20,7 +20,7 @@ Most data science datasets come in a few shapes:
 
 Each time, the SQL is the same pile of date joins and window boundaries, rewritten by hand. Terrine takes the shape as a starting point. You name the rows you want and the windows to aggregate over; Terrine writes and runs the queries.
 
-Because Terrine knows each row's snapshot time, features can only look backwards and targets only forwards. Each value also says whether its window was fully covered by your data, so you decide how to treat gaps for your problem.
+Because Terrine knows each row's snapshot time, features can only look backwards and targets only forwards. Each value also says whether its window was fully covered by your data. A label whose window has not finished is empty with a reason, not 0, so you decide how to treat gaps for your problem.
 
 ## Example: a customer spend forecasting table
 
@@ -35,7 +35,10 @@ pip install --pre "terrine[duckdb,pandas]"
 import pandas as pd
 import terrine as tr
 
-customers = pd.DataFrame({"customer_id": ["alice", "bob", "carol"]})
+customers = pd.DataFrame({
+    "customer_id": ["alice", "bob", "carol"],
+    "joined_at": pd.to_datetime(["2024-11-05", "2025-01-02", "2025-01-28"]),
+})
 orders = pd.DataFrame({
     "customer_id": ["alice", "alice", "alice", "alice", "bob"],
     "ordered_at": pd.to_datetime(
@@ -47,7 +50,8 @@ orders = pd.DataFrame({
 # Who the rows are about, which table holds the events, what to measure,
 # and which calendar days (inclusive) the orders table is fully loaded for.
 model = tr.Model.from_tables(
-    units={"customer": tr.UnitSource(customers, "customer_id")},
+    # entered_at: customers only get rows once they have joined.
+    units={"customer": tr.UnitSource(customers, "customer_id", entered_at="joined_at")},
     events={"orders": tr.Events(
         orders, time="ordered_at", key="customer_id",
         metrics={"orders": tr.count(), "spend": tr.sum("amount")},
@@ -141,8 +145,9 @@ validation = modeling.loc[modeling["__terrine_split"].eq("validation")]
 <!-- --8<-- [end:train-validate] -->
 
 Inspect `training.assumptions` before exporting. A January 31 order inserted
-later can appear in a complete February 1 feature window. Without `entered_at`,
-a customer who joined in March can also appear in the February roster. See
+later can appear in a complete February 1 feature window. Here `entered_at`
+keeps a customer who joined on February 20 out of the February 1 rows; without
+it, they would get one. See
 [what to check before training](https://github.com/kylejcaron/terrine/blob/main/docs/guides/ml-staging.md#training-data).
 
 Rows are split by `t0`, but a label window that crosses its split cutoff is
@@ -164,6 +169,8 @@ from modeling inputs.
 | **Windows:** relative to t0, start included, end excluded. Features must end at or before t0; outcomes must start at or after t0. Windows are elapsed time: minutes use `min` (not `m`), and `"-1mo"` is refused; use `"-30d"` or `"-4w"` | `("-30d", "0s")` is the 30 days before t0; `("0s", "30d")` is the 30 days after |
 | **Completeness:** the calendar days, inclusive, that you declare fully loaded for each event table (not just the first and last event you happen to have). Windows outside them are unknown, not zero | `complete=("2025-01-01", "2025-03-20")` |
 
+An event exactly at t0 counts as the future. Some tools count it as the past, so [check the boundary](https://github.com/kylejcaron/terrine/blob/main/docs/guides/library-handoffs.md#events-exactly-at-t0) before combining them. For lifetime totals, `complete=` must [cover the whole lookback](https://github.com/kylejcaron/terrine/blob/main/docs/guides/temporal-engine.md#lifetime-features).
+
 ## Other datasets
 
 `tr.recipes` covers the usual shapes. Each one returns a normal `Design` you can edit.
@@ -182,7 +189,7 @@ More feature recipes are in [common feature patterns](https://github.com/kylejca
 
 ## Where it runs
 
-Queries run where your data lives; nothing is uploaded. DataFrames and Arrow tables, as above, are queried in a private in-process DuckDB. For a warehouse, pass its Ibis connection first and name the tables: `tr.Model.from_tables(con, units={"customer": tr.UnitSource("customers", "customer_id")}, events={"orders": tr.Events("orders", ...)})`. Results come back as pandas, Polars or Arrow.
+Queries run where your data lives; nothing is uploaded. DataFrames and Arrow tables, as above, are queried in a private in-process DuckDB. For a warehouse, pass its Ibis connection first and name the tables: `tr.Model.from_tables(con, units={"customer": tr.UnitSource("customers", "customer_id", entered_at="joined_at")}, events={"orders": tr.Events("orders", ...)})`. Results come back as pandas, Polars or Arrow.
 Dataset staging and durable materialization are currently DuckDB-only. `Dataset`, `Frame.stage`, and the materialization runtime are provisional and may change in a minor release.
 
 | Backend | Status |
