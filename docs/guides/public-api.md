@@ -123,7 +123,8 @@ accept `"1mo"`/`"1y"` calendar steps and include a calendar-date end; relative
 windows still use elapsed durations with an exclusive end.
 `frame.to_pandas(values_only=True)` and `frame.to_polars(values_only=True)` keep
 identity, role and value columns without completeness/reason columns; incomplete
-values remain null. `frame.training_set(label=...).to_pandas(values_only=True)`
+values remain null, except in [life tables](trajectories-survival.md#grouped-life-tables),
+which keep partial counts. `frame.training_set(label=...).to_pandas(values_only=True)`
 also drops incomplete-label rows. Leave the flag unset or use Arrow to retain
 observation evidence, and do not combine `values_only=True` with
 `include_observation_metadata=True`.

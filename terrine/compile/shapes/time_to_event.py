@@ -133,9 +133,17 @@ def _narrow_bound(value, lower, upper, time_type) -> ir.TimestampValue:
 
 
 def compile_time_to_event(
-    design: Design, model: Model, *, group_by: tuple[str, ...] = ()
+    design: Design,
+    model: Model,
+    *,
+    group_by: tuple[str, ...] = (),
+    keep_incomplete: bool = False,
 ) -> CompiledStudy:
-    """Build an event/censor relation with explicit half-open supported history."""
+    """Build an event/censor relation with explicit half-open supported history.
+
+    Incomplete records have null event_time, duration and event unless
+    ``keep_incomplete`` retains their partial follow-up.
+    """
     if not isinstance(design.shape, TimeToEvent):
         raise TypeError("compile_time_to_event requires a TimeToEvent design")
     if design.shape.exit_event is not None and design.shape.exit_event == design.shape.end_event:
@@ -508,6 +516,14 @@ def compile_time_to_event(
         reason,
         ibis.ifelse(retained._event_time.notnull(), ibis.null().cast("string"), censor_reason),
     )
+    event_time = retained._event_time
+    duration = ibis.coalesce(retained._event_time, retained._followup_end)
+    event = retained._event_time.notnull()
+    if not keep_incomplete:
+        event_time, duration, event = (
+            ibis.ifelse(complete, value, ibis.null().cast(value.type()))
+            for value in (event_time, duration, event)
+        )
     output_projection.update(
         dict(
             zip(
@@ -516,10 +532,10 @@ def compile_time_to_event(
                     retained.unit,
                     retained.anchor_id,
                     retained.t0,
-                    retained._event_time,
+                    event_time,
                     retained._followup_end,
-                    ibis.coalesce(retained._event_time, retained._followup_end),
-                    retained._event_time.notnull(),
+                    duration,
+                    event,
                     retained._followup_start,
                     censor_reason,
                 ),

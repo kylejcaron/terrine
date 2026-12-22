@@ -16,7 +16,7 @@ from terrine.data import (
 from terrine.spec.state_panel import BinnedMetricState, StatePanel, encode_cutpoint
 from terrine.windows import Duration
 
-EXECUTION_REVISION = 3
+EXECUTION_REVISION = 4
 
 if TYPE_CHECKING:
     from datetime import datetime

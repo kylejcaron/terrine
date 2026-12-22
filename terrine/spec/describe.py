@@ -670,8 +670,9 @@ class _Renderer:
                 "  ",
                 "Follow-up without an end event is censored "
                 f"(censor_reason: {_names(tuple(reasons))}), not a missing metric window. "
-                "Incomplete records use incomplete_initial_history "
-                "or no_eligible_followup.",
+                "Incomplete records "
+                f"{'use' if isinstance(shape, LifeTable) else 'have null outcomes with reason'} "
+                "incomplete_initial_history or no_eligible_followup.",
             )
             if inner.delayed_entry:
                 yield "  ", "A missing entry event uses missing_delayed_entry."
