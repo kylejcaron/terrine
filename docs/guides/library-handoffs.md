@@ -45,6 +45,30 @@ Local examples explicitly collect the checked rows into pandas. Retain the origi
 `MaterializedFrame` alongside the downstream object for role/provenance inspection;
 consumer dataframes are not portable Terrine metadata containers.
 
+## Events exactly at t0
+
+Check this before you join Terrine columns to features or labels from another
+tool. Terrine windows include their start and exclude their end, so an event
+exactly at `t0` counts as the future. It is in a `("0s", "30d")` label and not in
+a `("-30d", "0s")` feature.
+
+Some tools count that event as the past:
+
+- Feast returns feature values timestamped
+  [at or before the entity row's timestamp](https://docs.feast.dev/getting-started/concepts/feature-retrieval).
+- Kumo PQL treats data
+  [at or before the anchor time](https://docs.nvidia.com/sdgm/kumo-engine/user-code-guide/train-a-model/predictive-queries)
+  as known and starts the target window right after it.
+
+If you join features from such a tool to a Terrine label at the same `t0`, one
+event can be in both the feature and the label. Nothing warns you. This is common
+with date-only data: a date becomes midnight, which is exactly `t0` for a daily
+schedule.
+
+To avoid it, give the other tool a cutoff just before `t0`, such as one
+microsecond earlier for microsecond timestamps. Then join its features back to
+the original `t0`.
+
 ## Calendar contrasts: check the requested outcome
 
 To audit a calendar comparison, call `frame.materialize(include_population=True)`.

@@ -53,7 +53,7 @@ sources selected by the Design need readiness declarations; unused Catalog
 sources, including unused label sources, do not.
 
 The tutorial has three customers; `carol` has no orders. A complete empty count
-is zero, and every roster customer gets a row. An order at exactly time zero
+is zero, and every customer who has joined gets a row. An order at exactly time zero
 would be excluded from `[-30d,0s)` and included in `[0s,30d)`. Targets whose
 window extends past the declared completeness end are null with reason
 `incomplete_coverage`. The compact `to_pandas()` view keeps each value immediately followed
@@ -119,7 +119,7 @@ with TemporaryDirectory(prefix="terrine-first-") as directory:
     local.create_table("orders", orders)
     local_model = tr.Model.from_tables(
         local,
-        units={"customer": tr.UnitSource("customers", "customer_id")},
+        units={"customer": tr.UnitSource("customers", "customer_id", entered_at="joined_at")},
         events={"orders": tr.Events(
             "orders", time="ordered_at", key="customer_id",
             metrics={"orders": tr.count(), "spend": tr.sum("amount")},

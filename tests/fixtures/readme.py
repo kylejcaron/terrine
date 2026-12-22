@@ -15,7 +15,7 @@ from terrine.spec import Design, agg
 
 
 def readme_tables() -> dict[str, pa.Table]:
-    """The README rows: three customers, five orders, naive timestamps."""
+    """The README rows without join dates: three customers, five orders, naive timestamps."""
     return {
         "customers": pa.table({"customer_id": ["alice", "bob", "carol"]}),
         "orders": pa.table(
@@ -38,7 +38,7 @@ def readme_tables() -> dict[str, pa.Table]:
 
 
 def readme_model(con: Any | None = None, *, exact: bool = False) -> Model:
-    """The README binding: table names on ``con``, or its pandas frames on a private DuckDB.
+    """The README binding without ``entered_at``: tables on ``con``, or pandas on a private DuckDB.
 
     ``exact`` declares the spend sum with exact arithmetic instead of the native default.
     """

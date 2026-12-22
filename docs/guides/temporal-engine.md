@@ -264,6 +264,22 @@ must be an untransformed metric with exactly one SUM measure, such as
 that creates the roster and orders, checks zero-activity and incomplete-window
 results, and materializes cumulative event-origin values.
 
+### Lifetime features
+
+A lifetime feature written as a long lookback needs `complete=` to cover the
+whole lookback. The [README example](../../README.md#example-a-customer-spend-forecasting-table)
+declares `complete=("2025-01-01", "2025-03-20")`. There, a feature with
+`window=("-3650d", "0s")` starts in 2015, so it is null with reason
+`incomplete_coverage` on every row.
+
+If the table truly has no earlier events, for example because the business did
+not exist, `complete=` may start before the first event. With
+`complete=("2015-01-01", "2025-03-20")`, the same feature returns the counts.
+
+This is a claim you make about your data, and Terrine cannot check it. Declare it
+only when nothing earlier is missing. If older orders exist but were not loaded,
+the counts are too low and still marked complete.
+
 ## Native Catalog declarations
 
 ```yaml
@@ -981,7 +997,8 @@ the first event as anchor by default and includes matching events in
 `[anchor, anchor + horizon)`. `occurrence` accepts `"first"`, `"each"`, or
 `"nth"`; only `"nth"` takes a positive one-based `n`. Supported options are
 `session_gap=None`, `features`, `outcomes`, `eligibility`, `anchor_range`, and
-`gap="0d"`. It accepts no treatment or administrative cutoff.
+`gap="0d"`. It accepts no treatment or administrative cutoff. Outcomes must be
+`EventTime`; for other labels, see [add a label to a sequence](#add-a-label-to-a-sequence).
 
 ```python
 from terrine import recipes
@@ -1055,6 +1072,37 @@ selector's possible support and refuses feature or eligibility chains that may
 cross the configured gap, without executing source queries or clipping the
 window. Baseline estimators refuse outcomes with event-time origins until they
 support that timing model.
+
+### Add a label to a sequence
+
+An ordinary label such as `agg("spend", window=("7d", "14d"))` in
+`event_sequence(outcomes=...)` refuses with `terrine.sequence.invalid_spec`.
+Build the label in a second Design with the same event and occurrence, then join
+on `unit` and `anchor_id`. This example uses the `orders` model from
+[binding event tables](#binding-event-tables):
+
+```python
+from terrine import Budget, Design, EventAnchor, agg, recipes
+
+sequence = recipes.event_sequence(
+    event="orders", horizon="7d", max_events=5, occurrence="each",
+)
+labels = Design(
+    "customer", EventAnchor("orders", occurrence="each"),
+    outcomes={"later_spend": agg("spend", window=("7d", "14d"))},
+)
+budget = Budget(max_rows=1_000, max_output_bytes=1_000_000)
+sequence_rows = sequence.build(model).to_pandas(budget=budget)
+label_rows = labels.build(model).to_pandas(budget=budget).drop(columns="t0")
+training = sequence_rows.merge(
+    label_rows, on=["unit", "anchor_id"], how="left", validate="many_to_one",
+)
+```
+
+Start the label window at or after the end of the sequence's horizon, here `7d`.
+Otherwise the sequence can contain the answer. A sequence has several rows per
+anchor, so its label repeats on each of them. If you set `eligibility` or
+`anchor_range`, set the same values on both Designs.
 
 ### Conditional events are an expression pattern
 
