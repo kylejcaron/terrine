@@ -257,6 +257,26 @@ def test_binned_state_panel_compiles_bounded_period_pairing(panel_model):
     assert compiled.expression_timings["panel_metric"].kind == "fixed_t0"
 
 
+def test_state_panel_runs_no_check_query_twice(panel_model):
+    from terrine.compile.dispatch import compile_design
+
+    design = Design(
+        "user",
+        Schedule("1d", "2025-01-03", "2025-01-04"),
+        shape=StatePanel(
+            BinnedMetricState("sessions", cutpoints=(0,), levels=("none", "some")), periods=2
+        ),
+    )
+    submitted = []
+
+    def execute(query):
+        submitted.append(panel_model.con.compile(query))
+        return panel_model.con.to_pyarrow(query)
+
+    compile_design(design, panel_model).validate(execute=execute)
+    assert submitted and len(submitted) == len(set(submitted))
+
+
 def test_panel_baseline_preserves_event_origin_timing_references(panel_model):
     from terrine.spec import EventTime
     from terrine.windows import Window

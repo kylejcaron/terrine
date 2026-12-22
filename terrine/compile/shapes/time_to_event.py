@@ -34,6 +34,7 @@ from terrine.temporal.first import first_occurrence
 
 if TYPE_CHECKING:
     from terrine.model import Model
+    from terrine.temporal.aggregate import TemporalResult
 
 __all__ = ["compile_time_to_event"]
 
@@ -264,6 +265,12 @@ def compile_time_to_event(
         supported_end = least(supported_end, cutoff)
     history_start = start
     checks = list(base._checks)
+
+    def add_event_id_check(source, occurrence: TemporalResult) -> None:
+        # The anchor's key check, which runs first, covers every event ID in its source.
+        if source.name != base._anchors.checked_source:
+            checks.append(occurrence)
+
     if shape.entry_event is not None:
         _, entry_source, entry_unit = _source(model, design.unit, shape.entry_event)
         if entry_unit is None:
@@ -305,7 +312,7 @@ def compile_time_to_event(
                 candidates.anchor_id == entered.table.anchor_id,
             ],
         ).drop("unit_right", "anchor_id_right")
-        checks.append(entered)
+        add_event_id_check(entry_source, entered)
         supported_start = greatest(supported_start, candidates._entry_time)
 
     if shape.exit_event is not None:
@@ -351,7 +358,7 @@ def compile_time_to_event(
             ),
             [candidates.unit == exited.table.unit, candidates.anchor_id == exited.table.anchor_id],
         ).drop("unit_right", "anchor_id_right")
-        checks.append(exited)
+        add_event_id_check(exit_source, exited)
         supported_end = least(supported_end, candidates._exit_time)
     candidates = candidates.mutate(
         _followup_start=supported_start.cast(time_type),
@@ -375,7 +382,7 @@ def compile_time_to_event(
         upper="upper",
         event_id="_event_id" if event_id is not None else None,
     )
-    checks.append(prior)
+    add_event_id_check(event_source, prior)
 
     event_candidates = candidates.select(
         unit=candidates.unit,
@@ -392,7 +399,7 @@ def compile_time_to_event(
         upper="upper",
         event_id="_event_id" if event_id is not None else None,
     )
-    checks.append(selected)
+    add_event_id_check(event_source, selected)
     population = candidates.left_join(
         prior.table.select(
             prior_unit=prior.table.unit,

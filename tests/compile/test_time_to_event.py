@@ -174,6 +174,49 @@ def _collect(design, model, *, columns=None, monkeypatch=None):
     return frame._normalize_output(model.con.to_pyarrow(output))
 
 
+@pytest.mark.parametrize(
+    ("end_event", "source", "statements", "code"),
+    [
+        # Event keys and anchor identity; the outcome reads the source already checked.
+        ("signup", "anchors", 2, "terrine.compile.anchor_integrity"),
+        ("churn", "outcomes", 3, "terrine.temporal.duplicate_event_id"),
+    ],
+)
+def test_outcome_event_ids_are_checked_once(end_event, source, statements, code):
+    from terrine.compile.dispatch import compile_design
+
+    con, model = _model()
+    try:
+        for table in ("anchors", "outcomes"):
+            con.raw_sql(
+                f"CREATE OR REPLACE TABLE {table} AS "
+                f"SELECT *, row_number() OVER () AS event_id FROM {table}"
+            )
+        model = Model.from_catalog(
+            model.catalog,
+            con=con,
+            readiness=model.readiness.sources,
+            event_ids={"anchors": "event_id", "outcomes": "event_id"},
+        )
+        design = Design("user", EventAnchor("signup"), shape=TimeToEvent(end_event))
+        compiled = compile_design(design, model)
+        executed = []
+
+        def execute(query):
+            executed.append(query)
+            return con.to_pyarrow(query)
+
+        compiled.validate(execute=execute)
+        assert len(executed) == statements
+
+        con.raw_sql(f"INSERT INTO {source} SELECT * FROM {source} LIMIT 1")
+        with pytest.raises(TerrineError) as error:
+            compiled.validate(execute=con.to_pyarrow)
+        assert error.value.code == code
+    finally:
+        con.disconnect()
+
+
 def test_nanosecond_axis_refuses_wide_fixed_anchor_and_cutoff_before_execution():
     from terrine.compile.shapes.time_to_event import compile_time_to_event
     from terrine.data import UnitSource

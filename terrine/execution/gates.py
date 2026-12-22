@@ -217,15 +217,25 @@ def run_schedule(compiled: Any, execute: Callable[[Any], pa.Table]) -> list[Any]
     """Run every check before the final run, in schedule order; return that run.
 
     Anchor checks go first; then each run of foldable checks is one gate
-    statement and each unfoldable check validates itself in place.
+    statement and each unfoldable check validates itself in place.  A query
+    several checks share is executed once and its result reused.
     """
-    compiled._anchors.validate(execute=execute)
+    results: dict[Any, pa.Table] = {}
+
+    def execute_once(query: Any) -> pa.Table:
+        # Ibis operations hash and compare by structure.
+        key = query.op()
+        if key not in results:
+            results[key] = execute(query)
+        return results[key]
+
+    compiled._anchors.validate(execute=execute_once)
     *earlier, final = fold(compiled._checks)
     for item in earlier:
         if isinstance(item, list):
-            gate_result(gate_record(execute(gate_totals(None, item))), item, summary=False)
+            gate_result(gate_record(execute_once(gate_totals(None, item))), item, summary=False)
         else:
-            item.validate(execute)
+            item.validate(execute_once)
     return final
 
 
