@@ -386,6 +386,19 @@ def test_censor_time_survives_null_observed_until(engine):
     assert row["duration"] == timedelta(days=31)
     assert row["duration__complete"] is True
     assert row["censor_reason"] == "source_coverage"
+    # A t0 before source coverage leaves the record incomplete: typed nulls, not 78 event-free days.
+    table = (
+        tr.Design("user", tr.FixedDate("2024-11-15"), shape=TimeToEvent("events"))
+        .build(model)
+        .materialize(budget=_BUDGET)
+        .table
+    )
+    (row,) = table.to_pylist()
+    assert row["duration__reason"] == "incomplete_initial_history"
+    assert [row[name] for name in ("duration", "event", "event_time")] == [None] * 3
+    assert pa.types.is_duration(table.schema.field("duration").type)
+    assert pa.types.is_boolean(table.schema.field("event").type)
+    assert pa.types.is_timestamp(table.schema.field("event_time").type)
 
 
 def test_asof_at_t0_uses_previous_change(engine):

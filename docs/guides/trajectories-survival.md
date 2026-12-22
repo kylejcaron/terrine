@@ -120,11 +120,17 @@ assert survival == equivalent_survival
 
 Per-unit survival columns use `duration__complete`/`duration__reason`,
 `event__complete`/`event__reason`, and `event_time__complete`/`event_time__reason`.
-`censor_reason` describes why follow-up ended. `source_coverage` can mean that the
-endpoint source stopped covering events **or** that the unit reached its own
-`observed_until`. The code does not distinguish the two. For example, if the
-source covers nine days after entry but the unit is observed for only two, a
-unit with no endpoint event is censored at two days, not nine.
+An incomplete record has null `duration`, `event` and `event_time`, even if an
+end event was observed; `duration__reason` and `censor_reason` say why. For
+example, a record whose earlier history is missing has reason
+`incomplete_initial_history`.
+
+For complete records, `censor_reason` describes why follow-up ended without an
+end event. `source_coverage` can mean that the endpoint source stopped covering
+events **or** that the unit reached its own `observed_until`. The code does not
+distinguish the two. For example, if the source covers nine days after entry but
+the unit is observed for only two, a unit with no endpoint event is censored at
+two days, not nine.
 
 Nanosecond axes retain nanoseconds in the Arrow duration. DuckDB's lazy
 published-generation relation cannot express nanosecond intervals and refuses
@@ -256,6 +262,8 @@ wherever no one is at risk.
 Every risk-set value has its own adjacent support columns, such as
 `events__complete` and `events__reason`. The latter is `list<string>` and retains
 all distinct exact incompleteness reasons for the trajectory, not just one.
+Unlike survival records, life tables keep partial counts and mark them
+incomplete, so check `<name>__complete` before using `values_only=True`.
 
 
 Arrow dataset export is available independently of any survival calculation:

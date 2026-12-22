@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Incomplete survival records now have null `duration`, `event` and
+  `event_time`. Previously they published partial values, such as a negative
+  duration or an event after missing history, which `values_only=True` returned
+  without their completeness flags. `duration__reason` and `censor_reason`
+  still say why. Life tables are unchanged: they keep partial counts and mark
+  them incomplete.
+- Execution revision advances from 3 to 4 for **all** definitions. Replan old
+  saved requests before executing or replaying them. A refresh rebuilds instead
+  of reusing a revision-3 generation. Historical generations remain readable
+  with their original values.
+
 ## 0.1.0a5
 
 - Ambiguous event-column bindings now refuse instead of silently using another

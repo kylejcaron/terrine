@@ -431,6 +431,10 @@ def test_unobserved_initial_history_is_explained_and_retained():
         rows = {row["unit"]: row for row in result.to_pylist()}
         assert rows["u1"]["duration__complete"] is False
         assert rows["u1"]["duration__reason"] == "incomplete_initial_history"
+        # The end event on 2025-01-03 was observed, but earlier history is missing.
+        assert [rows["u1"][name] for name in ("duration", "event", "event_time")] == [None] * 3
+        assert rows["u1"]["entry_time"] == datetime(2025, 1, 2, tzinfo=UTC)
+        assert rows["u1"]["censor_time"] == datetime(2025, 1, 12, tzinfo=UTC)
         assert rows["u1"]["duration__reason"] in summary
         training = (
             design.build(model)
@@ -465,6 +469,41 @@ def test_non_delayed_entry_advance_without_prior_event_is_incomplete():
         rows = {row["unit"]: row for row in _collect(design, model).to_pylist()}
         assert rows["u1"]["duration__complete"] is False
         assert rows["u1"]["duration__reason"] == "incomplete_initial_history"
+    finally:
+        con.disconnect()
+
+
+def test_record_without_delayed_entry_is_null_but_counted_in_life_table():
+    con, model = _model()
+    try:
+        con.raw_sql("DELETE FROM entries WHERE user_id = 'u2'")
+        con.raw_sql(
+            "DELETE FROM outcomes WHERE user_id = 'u1' "
+            "AND ts = TIMESTAMPTZ '2025-01-01 00:00:00+00'"
+        )
+        shape = TimeToEvent("churn", entry_event="enrolled", delayed_entry=True)
+        anchor = EventAnchor("signup", occurrence="first")
+        survival = Design("user", anchor, shape=shape).build(model).materialize()
+        reasons = dict(
+            zip(
+                survival.table["unit"].to_pylist(),
+                survival.table["duration__reason"].to_pylist(),
+                strict=True,
+            )
+        )
+        assert reasons == {"u1": None, "u2": "missing_delayed_entry"}
+        values = survival.to_pandas(values_only=True).set_index("unit")
+        assert values.loc["u1", "duration"] == timedelta(days=2)
+        assert values.loc["u2", ["duration", "event", "event_time"]].isna().all()
+
+        life = Design("user", anchor, shape=LifeTable(shape, "1d")).build(model).materialize()
+        names = ("at_risk", "events", "censored", "censored_by_reason", "at_risk__complete")
+        rows = sorted(life.table.to_pylist(), key=lambda row: row["time_bin"])
+        assert [tuple(row[name] for name in names) for row in rows] == [
+            (1, 0, 0, [], False),
+            (2, 0, 0, [], False),
+            (2, 1, 1, [("missing_delayed_entry", 1)], False),
+        ]
     finally:
         con.disconnect()
 
@@ -543,7 +582,12 @@ def test_cutoff_before_anchor_is_not_emitted_as_complete_followup():
             administrative_cutoff=datetime(2024, 12, 31, tzinfo=UTC),
         )
         result = _collect(design, model)
-        assert all(row["duration__complete"] is False for row in result.to_pylist())
+        rows = result.to_pylist()
+        assert rows
+        for row in rows:
+            assert row["duration__complete"] is False
+            assert row["duration__reason"] == "no_eligible_followup"
+            assert [row[name] for name in ("duration", "event", "event_time")] == [None] * 3
     finally:
         con.disconnect()
 
@@ -621,7 +665,7 @@ def test_nanosecond_exit_before_outcome_coverage_is_not_ignored(monkeypatch):
         )
         rows = {row["unit"]: row for row in result.to_pylist()}
         assert rows["u1"]["duration__complete"] is False
-        assert rows["u1"]["event"] is False
+        assert rows["u1"]["event"] is None
         assert rows["u1"]["censor_time"] == datetime(2025, 1, 2, tzinfo=UTC)
     finally:
         con.disconnect()

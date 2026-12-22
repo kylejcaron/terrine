@@ -287,7 +287,7 @@ def test_schedule_native_certificate_uses_last_origin_not_alignment_sample(con):
     ]
 
 
-@pytest.mark.parametrize(("old_revision", "old_recent"), [(1, 0.0), (2, 1.0)])
+@pytest.mark.parametrize(("old_revision", "old_recent"), [(1, 0.0), (2, 1.0), (3, 1.0)])
 def test_obsolete_replay_refuses_and_empty_change_refresh_recomputes(
     tmp_path, old_revision, old_recent
 ):
@@ -371,7 +371,7 @@ def test_obsolete_replay_refuses_and_empty_change_refresh_recomputes(
         )
         assert SavedPlan.from_json(old_saved.to_json()) == old_saved
         frame = design.build(model).materialize()
-        # Revision 1 lost the recent unit via lifetime subtraction; revision 2 retained it.
+        # Revision 1 lost the recent unit via lifetime subtraction; later revisions retain it.
         old_frame = replace(
             frame,
             table=frame.table.set_column(
@@ -424,7 +424,7 @@ def test_obsolete_replay_refuses_and_empty_change_refresh_recomputes(
             )
         assert error.value.code == "terrine.runtime.saved_plan_mismatch"
         assert error.value.context["execution_revision"] == old_revision
-        assert error.value.context["required_revision"] == 3
+        assert error.value.context["required_revision"] == 4
         revision = backend.generation_execution_revision("study", historical_generation)
         refreshed = _plan_refresh(
             namespace="owner",
@@ -462,9 +462,9 @@ def test_obsolete_replay_refuses_and_empty_change_refresh_recomputes(
         )
         current = open_published_frame(receipt, con=con.con, namespace="owner")
         assert current.table["recent"].to_pylist() == [pytest.approx(1.0)]
-        assert current.provenance.execution_revision == 3
+        assert current.provenance.execution_revision == 4
         assert receipt.published_generation is not None
-        assert backend.generation_execution_revision("study", receipt.published_generation) == 3
+        assert backend.generation_execution_revision("study", receipt.published_generation) == 4
         reopened = MaterializedFrame.from_arrow(backend.read_partition(historical, "all"))
         assert reopened.table["recent"].to_pylist() == [old_recent]
         assert reopened.provenance.execution_revision == old_revision

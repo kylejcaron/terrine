@@ -212,7 +212,10 @@ def _compile_design(
 
             return compile_ltv(design, model)
         group_by = ()
+        keep_incomplete = False
         if isinstance(design.shape, LifeTable):
+            # Risk sets count an incomplete record's partial follow-up under its reason.
+            keep_incomplete = True
             group_by = design.shape.group_by
             shape = design.shape.time_to_event
             design = Design(
@@ -229,7 +232,9 @@ def _compile_design(
             )
         from terrine.compile.shapes.time_to_event import compile_time_to_event
 
-        return compile_time_to_event(design, model, group_by=group_by)
+        return compile_time_to_event(
+            design, model, group_by=group_by, keep_incomplete=keep_incomplete
+        )
     return compile_columns(
         design,
         model,
