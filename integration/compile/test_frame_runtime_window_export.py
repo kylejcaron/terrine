@@ -1,5 +1,7 @@
+import logging
 from datetime import UTC, datetime
 
+import duckdb
 import ibis
 import pyarrow as pa
 import pytest
@@ -23,7 +25,7 @@ from terrine.spec import (
     eq,
     gt,
 )
-from terrine.spec.trajectory import Trajectory
+from terrine.spec.trajectory import TimeToEvent, Trajectory
 from tests.compile.test_ltv import _trajectory_model
 from tests.conftest import events_world as events_world  # noqa: F401
 from tests.conftest import native_inputs as native_inputs  # noqa: F401
@@ -556,6 +558,69 @@ def test_materialize_batches_independent_checks(con, monkeypatch, label_count, s
     assert not any("__terrine_gate_" in sql for sql in executed)
 
 
+@pytest.mark.parametrize("step", ["dataset rows", "integrity check", "survival counts"])
+def test_backend_failure_names_its_statement_and_logs_the_sql(con, monkeypatch, caplog, step):
+    from terrine.execution.inputs import _DuckDBSession
+
+    # Each view fails only when a statement reads the column that holds 'oops'.
+    con.raw_sql(f"""
+        CREATE TABLE raw_users AS SELECT '{"oops" if step == "integrity check" else "1"}' AS raw;
+        CREATE VIEW users AS SELECT CAST(CAST(raw AS INTEGER) AS VARCHAR) AS user_id FROM raw_users;
+        CREATE TABLE raw_orders AS SELECT '{"oops" if step == "dataset rows" else "2"}' AS raw;
+        CREATE VIEW orders AS SELECT '1' AS user_id, TIMESTAMPTZ '2025-01-01 12:00:00+00' AS ts,
+            CAST(raw AS DOUBLE) AS amount, 1::BIGINT AS qty, 'web' AS channel FROM raw_orders;
+    """)
+    model = Model.from_catalog(
+        Catalog.model_validate(_ORDERS_CATALOG),
+        con=con,
+        units={"user": UnitSource("users", "user_id")},
+        readiness={"orders": Coverage("2024-12-01", "2025-02-01")},
+    )
+    survival = step == "survival counts"
+    design = (
+        Design(
+            "user",
+            FixedDate("2025-01-01"),
+            shape=TimeToEvent("qty"),
+            administrative_cutoff=datetime(2025, 1, 20, tzinfo=UTC),
+        )
+        if survival
+        else Design("user", FixedDate("2025-01-02"), features=_SPEND)
+    )
+    executed, streamed = _recording(monkeypatch)
+    if survival:
+        execute = _DuckDBSession.execute
+
+        def fail_after_the_rows(self, con, query, sql):
+            result = execute(self, con, query, sql)
+            if streamed:
+                self.raw.sql("SELECT CAST(raw AS DOUBLE) FROM (VALUES ('oops')) t(raw)").fetchall()
+            return result
+
+        monkeypatch.setattr(_DuckDBSession, "execute", fail_after_the_rows)
+    with (
+        caplog.at_level(logging.DEBUG, logger="terrine.sql"),
+        pytest.raises(duckdb.ConversionException, match="oops") as error,
+    ):
+        design.build(model).materialize(include_population=survival)
+    records = [record for record in caplog.records if record.name == "terrine.sql"]
+    assert len(records) == len(executed) + len(streamed)
+    submitted = streamed[-1] if step == "dataset rows" else executed[-1]
+    assert submitted in records[-1].getMessage()
+    numbers = [record.args[0] for record in records]
+    assert numbers == sorted(set(numbers))
+    (note,) = error.value.__notes__
+    assert f"statement {numbers[-1]} ({step})" in note
+    assert f"{len(submitted.encode()):,} bytes of duckdb SQL" in note
+
+
+def test_integrity_refusal_carries_no_statement_note(con):
+    model = _orders_model(con, [_order(None, _NOON, amount=1.0)])
+    error = _refusal(Design("user", EventAnchor("amount")), model)
+    assert error.context["check_key"] == "null_event_unit"
+    assert not getattr(error, "__notes__", ())
+
+
 def _excluded_everyone():
     return Design(
         "user",
@@ -588,13 +653,17 @@ def test_training_output_prunes_unread_payload_without_pruning_candidate_check(c
         ],
     )
     distinct = agg("web_distinct", window=("-1d", "0s"))
-    frame = Design(
-        "user",
-        FixedDate("2025-01-02"),
-        features=_SPEND,
-        outcomes={"label": agg("web_distinct", window=("0s", "1d"))},
-        eligibility={"web": gt(distinct, 0)},
-    ).build(model).training_set(label="label", features=(), incomplete_labels="keep")
+    frame = (
+        Design(
+            "user",
+            FixedDate("2025-01-02"),
+            features=_SPEND,
+            outcomes={"label": agg("web_distinct", window=("0s", "1d"))},
+            eligibility={"web": gt(distinct, 0)},
+        )
+        .build(model)
+        .training_set(label="label", features=(), incomplete_labels="keep")
+    )
     _, streamed = _recording(monkeypatch)
     with pytest.raises(TerrineError) as error:
         frame.materialize()

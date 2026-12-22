@@ -10,6 +10,7 @@ from copy import copy
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -1022,22 +1023,27 @@ class Frame:
                 chunk_size = min(chunk_size, limit)
             query = prune_columns(query)
             context.admit(query)
-            run_schedule(compiled, context.execute)
+            run_schedule(compiled, partial(context.execute, step="integrity check"))
             stream_life_table = (
                 life_table is not None
                 and not compiled.sketches
                 and transform is None
                 and self._training_view is None
             )
-            estimates = collect_sketch_estimates(compiled, context.to_arrow_batches)
+            estimates = collect_sketch_estimates(
+                compiled, partial(context.to_arrow_batches, step="approximate quantiles")
+            )
             excluded_counts: dict[str, int] = {}
-            with context.to_arrow_batches(query, chunk_size=chunk_size) as reader:
+            with context.to_arrow_batches(
+                query, step="dataset rows", chunk_size=chunk_size
+            ) as reader:
                 stream = GatedStream(
                     reader,
                     final,
                     compiled.table.columns,
                     lambda: context.execute(
-                        prune_columns(gate_totals(compiled.audit_table, final))
+                        prune_columns(gate_totals(compiled.audit_table, final)),
+                        step="eligibility summary",
                     ),
                 )
                 summary = stream.resolve()
@@ -1072,7 +1078,9 @@ class Frame:
                 else:
                     table = pa.Table.from_batches(output_batches(), schema=empty.schema)
             if view is not None and view.incomplete_labels == "drop" and not deferred_drop:
-                excluded_counts = _excluded_label_counts(study, view, context.execute)
+                excluded_counts = _excluded_label_counts(
+                    study, view, partial(context.execute, step="excluded label counts")
+                )
             roles = compiled.roles
             columns = compiled.columns
             if life_table is not None:
@@ -1133,7 +1141,7 @@ class Frame:
             # after the checked output reader closes, including its empty-result gate.
             survival_flow = (
                 _survival_flow(
-                    context.execute(survival_counts),
+                    context.execute(survival_counts, step="survival counts"),
                     life_table,
                     table.num_rows,
                     input_schema=schema,
@@ -1155,7 +1163,7 @@ class Frame:
             )
             calendar_comparison = _provenance.calendar_comparison_metadata(self._design, model)
             if calendar_comparison is not None and calendar_cohorts is not None:
-                cohorts = context.execute(calendar_cohorts)["cohort"]
+                cohorts = context.execute(calendar_cohorts, step="cohort support")["cohort"]
                 calendar_comparison = _provenance.with_calendar_support(
                     calendar_comparison, cohorts, table
                 )

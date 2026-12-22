@@ -297,6 +297,7 @@ def test_identical_opaque_roots_share_one_publication_capture(tmp_path):
     finally:
         con.close()
 
+
 def test_registered_view_refusal_names_fix():
     import copy
     import pickle
@@ -594,6 +595,44 @@ def test_open_execution_preserves_origin_timezone_after_ibis_wrap():
         )
     finally:
         con.disconnect()
+
+
+@pytest.mark.parametrize("read", ["next", "read_all"])
+def test_failure_while_rows_stream_names_the_statement_once(monkeypatch, read):
+    import pyarrow as pa
+
+    from terrine.execution.inputs import _ClosingArrowReader, _DuckDBSession
+
+    failure = duckdb.ConversionException("bad value in the second batch")
+    schema = pa.schema([("value", pa.int64())])
+
+    def source():
+        yield pa.record_batch([[1]], schema=schema)
+        raise failure
+
+    def batches(self, con, query, sql, *, chunk_size):
+        rows = source()
+        return _ClosingArrowReader(pa.RecordBatchReader.from_batches(schema, rows), rows.close)
+
+    monkeypatch.setattr(_DuckDBSession, "batches", batches)
+    con = ibis.duckdb.connect()
+    try:
+        con.raw_sql("CREATE TABLE events (ts TIMESTAMP, user_id INTEGER, value INTEGER)")
+        with open_execution(_catalog(), con) as execution:
+            reader = execution.to_arrow_batches(ibis.literal(1).name("value"))
+            with pytest.raises(duckdb.ConversionException) as error:
+                if read == "read_all":
+                    reader.read_all()
+                else:
+                    assert next(reader).num_rows == 1
+                    next(reader)
+            with reader:
+                assert list(reader) == []
+    finally:
+        con.disconnect()
+    assert error.value is failure
+    (note,) = failure.__notes__
+    assert "(query) failed" in note
 
 
 @pytest.mark.parametrize("stream", [False, True])

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
+import logging
 import threading
 import uuid
 import weakref
@@ -20,7 +22,7 @@ import pyarrow as pa
 from terrine.backends.capabilities import _SNAPSHOT_UNAVAILABLE
 from terrine.backends.registry import Engine
 from terrine.data import Budget, ExecutionSnapshot
-from terrine.errors import RefusalSpec
+from terrine.errors import RefusalSpec, TerrineError
 from terrine.execution import _native
 from terrine.execution._metadata import invalidate_metadata, metadata_fact, metadata_operation
 from terrine.semantic.io import catalog_payload
@@ -39,6 +41,10 @@ __all__ = [
     "bind_resolver",
     "ExecutionContext",
 ]
+
+_SQL_LOG = logging.getLogger("terrine.sql")
+# One count per process: snapshot tasks run in threads and share the log.
+_STATEMENT_NUMBERS = itertools.count(1)
 
 _INVALID = RefusalSpec(
     "terrine.execution.invalid_input_binding",
@@ -510,7 +516,6 @@ class ArrowReader(Protocol):
     def __exit__(self, *args: Any) -> Any: ...
 
 
-
 class _ClosingArrowReader:
     """Couple a PyArrow reader to the lifetime of its driver resources."""
 
@@ -578,12 +583,77 @@ class _ClosingArrowReader:
         self.close()
 
 
+@dataclass(frozen=True, slots=True)
+class _Statement:
+    """One submitted statement, identified alike in the log and in a failure."""
+
+    number: int
+    step: str
+    backend: str
+    sql: str
+
+    def annotate(self, failure: Exception) -> None:
+        """Say which statement a backend exception came from; refusals explain themselves."""
+        if not isinstance(failure, TerrineError):
+            failure.add_note(
+                f"Terrine statement {self.number} ({self.step}) failed: "
+                f"{len(self.sql.encode()):,} bytes of {self.backend} SQL. To see the SQL, "
+                'set logging.getLogger("terrine.sql") to DEBUG and run again.'
+            )
+
+
+class _StatementReader:
+    """Annotate failures while a statement's rows are read, wherever that happens."""
+
+    def __init__(self, reader: ArrowReader, statement: _Statement) -> None:
+        self._reader = reader
+        self._statement = statement
+
+    @property
+    def schema(self) -> pa.Schema:
+        return self._reader.schema
+
+    def __iter__(self) -> _StatementReader:
+        return self
+
+    def __next__(self) -> pa.RecordBatch:
+        try:
+            return next(self._reader)
+        except StopIteration:
+            raise
+        except Exception as exc:
+            self._statement.annotate(exc)
+            raise
+
+    def read_next_batch(self) -> pa.RecordBatch:
+        return next(self)
+
+    def read_all(self) -> pa.Table:
+        try:
+            return self._reader.read_all()
+        except Exception as exc:
+            self._statement.annotate(exc)
+            raise
+
+    def close(self) -> None:
+        self._reader.close()
+
+    def __enter__(self) -> _StatementReader:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
+
+
 class ExecutionSession(Protocol):
-    """Backend-owned query admission, execution and transaction lifetime."""
+    """Backend-owned query admission, execution and transaction lifetime.
+
+    ``check_query`` admits compiled SQL and returns the statement to submit.
+    """
 
     backend: str
 
-    def check_query(self, sql: str) -> None: ...
+    def check_query(self, sql: str) -> str: ...
     def execute(self, con: Any, query: Any, sql: str) -> pa.Table: ...
     def batches(self, con: Any, query: Any, sql: str, *, chunk_size: int) -> ArrowReader: ...
     def close(self) -> None: ...
@@ -597,8 +667,9 @@ class _DuckDBSession:
     def __init__(self, raw: Any) -> None:
         self.raw = raw
 
-    def check_query(self, sql: str) -> None:
+    def check_query(self, sql: str) -> str:
         _native.check_native_functions(self.raw, sql, None)
+        return sql
 
     def execute(self, con: Any, query: Any, sql: str) -> pa.Table:
         from ibis.backends.duckdb.converter import DuckDBPyArrowData
@@ -685,17 +756,34 @@ class ExecutionContext:
                 raise _SNAPSHOT_UNAVAILABLE.error(
                     reason="compiled query could not be inspected"
                 ) from exc
-        session.check_query(sql)
-        return session, sql
+        return session, session.check_query(sql)
 
-    def execute(self, query: Any) -> pa.Table:
+    def _statement(self, query: Any, step: str) -> tuple[ExecutionSession, _Statement]:
+        """Admit, number and log one statement, immediately before it is submitted."""
         session, sql = self._check_query(query)
-        return session.execute(self.con, query, sql)
+        statement = _Statement(next(_STATEMENT_NUMBERS), step, session.backend, sql)
+        _SQL_LOG.debug("statement %d (%s), %s:\n%s", statement.number, step, statement.backend, sql)
+        return session, statement
 
-    def to_arrow_batches(self, query: Any, *, chunk_size: int = 65_536) -> ArrowReader:
+    def execute(self, query: Any, *, step: str = "query") -> pa.Table:
+        session, statement = self._statement(query, step)
+        try:
+            return session.execute(self.con, query, statement.sql)
+        except Exception as exc:
+            statement.annotate(exc)
+            raise
+
+    def to_arrow_batches(
+        self, query: Any, *, step: str = "query", chunk_size: int = 65_536
+    ) -> ArrowReader:
         """Stream the same SQL whose native function ownership was admitted."""
-        session, sql = self._check_query(query)
-        return session.batches(self.con, query, sql, chunk_size=chunk_size)
+        session, statement = self._statement(query, step)
+        try:
+            reader = session.batches(self.con, query, statement.sql, chunk_size=chunk_size)
+        except Exception as exc:
+            statement.annotate(exc)
+            raise
+        return _StatementReader(reader, statement)
 
     def close(self) -> None:
         session, self._session = self._session, None

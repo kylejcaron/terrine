@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from terrine.compile._assumptions import study_assumptions
@@ -131,9 +132,10 @@ def _preview_report(
             # Admit every relation the count will run, integrity checks included,
             # so an unsupported primitive refuses before the first source read.
             context.admit(*compiled.reads())
-            validate_schedule(compiled, context.execute)
+            validate_schedule(compiled, partial(context.execute, step="integrity check"))
             summary = audit_summary(
-                compiled.audit_table.limit(min(bounded_count + 1, 2**63 - 1)), context.execute
+                compiled.audit_table.limit(min(bounded_count + 1, 2**63 - 1)),
+                partial(context.execute, step="eligibility summary"),
             )
         capped = summary.candidate > bounded_count
         counts = {"counted_rows": min(summary.candidate, bounded_count), "count_capped": capped}

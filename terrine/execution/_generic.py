@@ -258,9 +258,10 @@ class NoSnapshotSession:
             "exact_state" if _needs_decimal(query) else "query", lambda: self.con.compile(query)
         )
 
-    def check_query(self, sql: str) -> None:
+    def check_query(self, sql: str) -> str:
         dialect = PROVIDER.dialect(self.con)
         admit_read_query(sql, dialect, dialect)
+        return sql
 
     def execute(self, con: Any, query: Any, sql: str) -> pa.Table:
         relation = query.as_table()

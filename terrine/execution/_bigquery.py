@@ -393,8 +393,9 @@ class BigQuerySession:
         self.storage = storage
         self.session_id = session_id
 
-    def check_query(self, sql: str) -> None:
+    def check_query(self, sql: str) -> str:
         check_routines(sql)
+        return sql
 
     def execute(self, con: Any, query: Any, sql: str) -> pa.Table:
         from ibis.backends.bigquery import _postprocess_arrow

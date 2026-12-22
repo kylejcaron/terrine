@@ -65,10 +65,10 @@ def test_stage_never_collects_full_output_through_snapshot_execute(
 
     original = ExecutionContext.execute
 
-    def execute(context, relation):
+    def execute(context, relation, **kwargs):
         if {"unit", "t0", "sessions", "churn"}.issubset(relation.columns):
             raise AssertionError("full output must cross the bounded Arrow boundary")
-        return original(context, relation)
+        return original(context, relation, **kwargs)
 
     monkeypatch.setattr(ExecutionContext, "execute", execute)
     frame, con = _durable_frame(events_world, tmp_path)
@@ -92,9 +92,9 @@ def test_staging_runs_the_check_schedule_once(events_world, tmp_path, monkeypatc
     executed = []
     context_execute, backend_to_pyarrow = ExecutionContext.execute, Backend.to_pyarrow
 
-    def execute(self, query):
+    def execute(self, query, **kwargs):
         executed.append(ibis.to_sql(query, dialect="duckdb"))
-        return context_execute(self, query)
+        return context_execute(self, query, **kwargs)
 
     def to_pyarrow(self, expr, **kwargs):
         executed.append(ibis.to_sql(expr, dialect="duckdb"))
@@ -208,10 +208,15 @@ def test_staged_generation_reopens_when_namespace_matches_catalog(tmp_path, monk
         model = tr.Model.from_tables(
             con,
             units={"user": tr.UnitSource("roster", "id")},
-            events={"event": tr.Events(
-                "facts", key="id", time="ts", metrics={"amount": tr.sum("n")},
-                complete=("2025-01-01", "2025-01-03"),
-            )},
+            events={
+                "event": tr.Events(
+                    "facts",
+                    key="id",
+                    time="ts",
+                    metrics={"amount": tr.sum("n")},
+                    complete=("2025-01-01", "2025-01-03"),
+                )
+            },
         )
         frame = Design(
             "user", FixedDate("2025-01-02"), features={"v": agg("amount", window=("-1d", "0s"))}

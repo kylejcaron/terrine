@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import replace
+from functools import partial
 from typing import Any, Protocol
 
 import ibis
@@ -620,7 +621,7 @@ class DesignExecutor:
                 self.design, execution_model, key, relation_resolver=context.resolve
             )
             context.admit(relation)
-            reader = context.to_arrow_batches(relation, chunk_size=65_536)
+            reader = context.to_arrow_batches(relation, step="unit and t0 rows", chunk_size=65_536)
             return ArrowOutput.write(reader, root=output_root, binding=binding)
 
         from terrine.runtime.materialize import compose_runtime_frame
@@ -657,7 +658,9 @@ class DesignExecutor:
 
                 if self._frame._training_view.incomplete_labels == "drop":
                     excluded_counts = _excluded_label_counts(
-                        compiled, self._frame._training_view, context.execute
+                        compiled,
+                        self._frame._training_view,
+                        partial(context.execute, step="excluded label counts"),
                     )
             compiled = self._frame._active_compiled(compiled)
             context.admit(*compiled.reads())
@@ -665,11 +668,15 @@ class DesignExecutor:
             # only the eligibility summary, read before any row leaves.
             reader = GatedStream(
                 context.to_arrow_batches(
-                    gated_output(compiled.table, compiled.audit_table, []), chunk_size=65_536
+                    gated_output(compiled.table, compiled.audit_table, []),
+                    step="dataset rows",
+                    chunk_size=65_536,
                 ),
                 [],
                 compiled.table.columns,
-                lambda: context.execute(gate_totals(compiled.audit_table, [])),
+                lambda: context.execute(
+                    gate_totals(compiled.audit_table, []), step="eligibility summary"
+                ),
             )
             summary = reader.resolve()
 
