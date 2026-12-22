@@ -103,7 +103,8 @@ def test_logged_sql_is_the_pinned_statement_snowflake_receives(monkeypatch, capl
         context.execute(query)
         with context.to_arrow_batches(query) as reader:
             assert reader.read_all().num_rows == 1
-    assert [record.args[-1] for record in caplog.records] == submitted
+    logged = [record.args[-1] for record in caplog.records if record.name == "terrine.sql"]
+    assert logged == submitted
     assert len(submitted) == 2
     assert all(sql.count("2026-01-01 00:00:00.000000000 +0000") == 1 for sql in submitted)
 
