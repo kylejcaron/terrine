@@ -477,7 +477,7 @@ def compile_time_to_event(
         )
     prevalent = result._prior_event_time.notnull()
     retained = result.filter(~prevalent)
-    support_columns = {
+    support_columns = [
         column
         for name in (
             *design.features,
@@ -491,7 +491,7 @@ def compile_time_to_event(
             base.columns[name].reason_column,
         )
         if column is not None
-    }
+    ]
     output_projection = {
         name: retained[name]
         for name in (

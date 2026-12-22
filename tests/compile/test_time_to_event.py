@@ -7,7 +7,8 @@ from terrine.data import Coverage, UnitSource
 from terrine.errors import TerrineError
 from terrine.model import Model
 from terrine.semantic.models import Catalog
-from terrine.spec import Design, EventAnchor, FixedDate, agg
+from terrine.spec import Design, EventAnchor, FixedDate, agg, event_time
+from terrine.spec.design import Treatment
 from terrine.spec.trajectory import TimeToEvent
 
 
@@ -213,6 +214,34 @@ def test_outcome_event_ids_are_checked_once(end_event, source, statements, code)
         with pytest.raises(TerrineError) as error:
             compiled.validate(execute=con.to_pyarrow)
         assert error.value.code == code
+    finally:
+        con.disconnect()
+
+
+def test_survival_support_columns_follow_the_design_order():
+    con, model = _model()
+    try:
+        design = Design(
+            "user",
+            EventAnchor("signup", occurrence="first"),
+            features={
+                f"seen_{days}d": event_time("signup", window=(f"-{days}d", "0s"))
+                for days in range(1, 6)
+            },
+            treatment=Treatment("treated", known_at_t0=True),
+            shape=TimeToEvent("churn"),
+        )
+        compiled = design.build(model)._compiled
+        expected = [
+            column
+            for name in (*design.features, "treatment")
+            for column in (
+                compiled.columns[name].observed_from_column,
+                compiled.columns[name].observed_until_column,
+            )
+        ]
+        assert len(set(expected)) == 12
+        assert [name for name in compiled.table.columns if name in expected] == expected
     finally:
         con.disconnect()
 

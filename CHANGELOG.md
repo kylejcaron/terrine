@@ -22,6 +22,9 @@
   that several parts of a design share runs once. Counted offline for BigQuery on
   small example designs, an event panel drops from 7 statements to 4, a survival
   design from 11 to 7 and an event sequence from 13 to 6. Refusals are unchanged.
+- Survival datasets now keep the same column order on every run. The columns that
+  record when each feature was observed could change places between Python
+  processes. Values are unchanged.
 - When a warehouse query fails, the original exception now carries a note naming
   the statement that failed. Set the `terrine.sql` logger to `DEBUG` to record
   the SQL that Terrine submits.
