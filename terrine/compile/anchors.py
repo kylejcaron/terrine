@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
@@ -65,6 +65,9 @@ _UTC_CONVERSION_UNSUPPORTED = RefusalSpec(
 )
 
 
+type _Refusal = tuple[RefusalSpec, tuple[tuple[str, str], ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class _AnchorRefusal:
     spec: RefusalSpec
@@ -82,10 +85,15 @@ class _AnchorCheck:
 
 @dataclass(frozen=True, slots=True)
 class AnchorTable:
-    """Lazy candidate relation and deferred source-integrity validation."""
+    """Lazy candidate relation and deferred source-integrity validation.
+
+    ``checked_source`` names the event source whose unit, timestamp and configured
+    event ID ``_checks`` covers.
+    """
 
     table: ibis.Table
     _checks: tuple[_AnchorCheck, ...]
+    checked_source: str | None = None
 
     def reads(self) -> tuple[ibis.Table, ...]:
         """Every relation ``validate`` executes, for admission before any read."""
@@ -119,16 +127,12 @@ def _check_count(
         raise spec.error(**dict(context))
 
 
+def _integrity(key: str, *context: tuple[str, str]) -> _Refusal:
+    return _INTEGRITY, (("check_key", key), *context)
+
+
 def _integrity_check(key: str, query: ibis.Table) -> _AnchorCheck:
-    return _AnchorCheck(query, _INTEGRITY, (("check_key", key),))
-
-
-def _tied_event_timestamps_check(event: str, source: str, query: ibis.Table) -> _AnchorCheck:
-    return _AnchorCheck(
-        query,
-        _TIED_EVENT_TIMESTAMPS,
-        (("check_key", "tied_event_timestamps"), ("event", event), ("source", source)),
-    )
+    return _AnchorCheck(query, *_integrity(key))
 
 
 def _null_check(table: ibis.Table, column: str, key: str) -> _AnchorCheck:
@@ -136,45 +140,114 @@ def _null_check(table: ibis.Table, column: str, key: str) -> _AnchorCheck:
     return _integrity_check(key, query)
 
 
-def _unique_checks(
+def _key_check(
     table: ibis.Table,
-    column: str,
-    entity: str,
+    keys: tuple[str, ...],
     *,
-    scope: tuple[str, ...] = (),
-) -> list[_AnchorCheck]:
-    # Isolate physical names before grouping; event IDs may be local to a unit.
-    keys = {"_anchor_check_key": table[column]}
-    keys.update({f"_anchor_check_scope_{index}": table[name] for index, name in enumerate(scope)})
-    groups = table.select(**keys).group_by(*keys).aggregate(_anchor_check_count=ibis._.count())
-    count = groups._anchor_check_count
-    if entity == "roster":
-        # Nulls count original rows; duplicates count groups, including the null group.
-        # The null refusal still wins before the duplicate count is interpreted.
-        zero = ibis.literal(0, type="int64")
-        null_rows = count.sum(where=groups._anchor_check_key.isnull()).fill_null(zero)
-        duplicate_groups = groups.count(where=count > 1).fill_null(zero)
-        query = groups.aggregate(
-            invalid_count=null_rows.cast("int64"), duplicate_count=duplicate_groups
+    nulls: tuple[tuple[str, _Refusal], ...],
+    duplicate: _Refusal | None = None,
+) -> _AnchorCheck:
+    """Count null and duplicate keys in one scan, refusing in ``nulls`` order, then ``duplicate``.
+
+    Nulls count rows. Duplicates count groups of ``keys`` with more than one row,
+    including groups with null keys, whose null refusal is reported first.
+    """
+    # Isolate physical names from the generated ones before aggregating.
+    columns = dict.fromkeys((*keys, *(column for column, _ in nulls)))
+    aliases = {column: f"_anchor_check_key_{index}" for index, column in enumerate(columns)}
+    rows = table.select(**{alias: table[column] for column, alias in aliases.items()})
+    names = ["invalid_count", *(f"null_count_{index}" for index in range(1, len(nulls)))]
+    null_counts = {
+        f"_anchor_check_{name}": rows.count(where=rows[aliases[column]].isnull())
+        for name, (column, _) in zip(names, nulls, strict=True)
+    }
+    zero = ibis.literal(0, type="int64")
+    refusals = [refusal for _, refusal in nulls]
+    counts: dict[str, Any]
+    if duplicate is None:
+        counts = dict(zip(names, null_counts.values(), strict=True))
+        relation = rows
+    else:
+        relation = rows.group_by(*(aliases[key] for key in keys)).aggregate(
+            **null_counts, _anchor_check_rows=rows.count()
         )
-        return [
-            _AnchorCheck(
-                query,
-                _INTEGRITY,
-                (("check_key", "null_roster_key"),),
-                (
-                    _AnchorRefusal(
-                        _INTEGRITY, (("check_key", "duplicate_roster_key"),), "duplicate_count"
-                    ),
-                ),
-            )
-        ]
-    return [
-        _null_check(table, column, "null_event_id"),
-        _integrity_check(
-            "duplicate_event_id", groups.filter(count > 1).aggregate(invalid_count=ibis._.count())
-        ),
-    ]
+        counts = {
+            name: relation[partial].sum() for name, partial in zip(names, null_counts, strict=True)
+        }
+        counts["duplicate_count"] = relation.count(where=relation._anchor_check_rows > 1)
+        refusals.append(duplicate)
+    query = relation.aggregate(
+        **{name: count.fill_null(zero).cast("int64") for name, count in counts.items()}
+    )
+    (first, *following) = zip(counts, refusals, strict=True)
+    return _AnchorCheck(
+        query,
+        *first[1],
+        tuple(_AnchorRefusal(*refusal, count_column=name) for name, refusal in following),
+    )
+
+
+def _roster_key_check(table: ibis.Table, key: str) -> _AnchorCheck:
+    return _key_check(
+        table,
+        (key,),
+        nulls=((key, _integrity("null_roster_key")),),
+        duplicate=_integrity("duplicate_roster_key"),
+    )
+
+
+def _event_id_check(
+    table: ibis.Table, column: str, *context: tuple[str, str], scope: tuple[str, ...] = ()
+) -> _AnchorCheck:
+    """Check an event ID that is unique within ``scope``."""
+    return _key_check(
+        table,
+        (column, *scope),
+        nulls=((column, _integrity("null_event_id", *context)),),
+        duplicate=_integrity("duplicate_event_id", *context),
+    )
+
+
+def _event_key_check(
+    table: ibis.Table,
+    unit: str,
+    timestamp: str,
+    event_id: str | None,
+    *,
+    ordered: tuple[str, str] | None = None,
+) -> _AnchorCheck:
+    """Check event units, timestamps and, within a unit, configured event IDs.
+
+    ``ordered`` names the event and source whose occurrence order matters; without
+    an event ID, tied timestamps then refuse.
+    """
+    nulls = (
+        (unit, _integrity("null_event_unit")),
+        (timestamp, _integrity("null_event_timestamp")),
+    )
+    if event_id is not None:
+        return _key_check(
+            table,
+            (event_id, unit),
+            nulls=(*nulls, (event_id, _integrity("null_event_id"))),
+            duplicate=_integrity("duplicate_event_id"),
+        )
+    if ordered is None:
+        return _key_check(table, (), nulls=nulls)
+    event, source = ordered
+    context = (("check_key", "tied_event_timestamps"), ("event", event), ("source", source))
+    return _key_check(
+        table, (unit, timestamp), nulls=nulls, duplicate=(_TIED_EVENT_TIMESTAMPS, context)
+    )
+
+
+def _uncovered(anchors: AnchorTable, source: str, check: _AnchorCheck) -> tuple[_AnchorCheck, ...]:
+    """Drop an event-key check whose rows and refusals the anchor's own check covers."""
+    if anchors.checked_source == source and not any(
+        refusal.spec is _TIED_EVENT_TIMESTAMPS for refusal in check.following
+    ):
+        return ()
+    return (check,)
 
 
 def _relation(model: Model, source: Any) -> Any:
@@ -272,7 +345,7 @@ def _roster_candidates(
     match_unit: bool = True,
 ) -> tuple[ibis.Table, list[_AnchorCheck]]:
     raw = model._relation(TableRef(kind="table", name=unit_source.table))
-    checks = _unique_checks(raw, unit_source.key, "roster")
+    checks = [_roster_key_check(raw, unit_source.key)]
     for column in dict.fromkeys(
         (
             unit_source.entered_at,
@@ -338,9 +411,7 @@ def _roster_candidates(
     return _range_filter(result, filter_range, model), checks
 
 
-def _roster_anchors(
-    model: Model, design: Design, *, include_membership: bool
-) -> tuple[ibis.Table, list[_AnchorCheck]]:
+def _roster_anchors(model: Model, design: Design, *, include_membership: bool) -> AnchorTable:
     unit_source = model.units.get(design.unit)
     if unit_source is None:
         raise _UNKNOWN_UNIT.error(unit=design.unit, name="roster")
@@ -377,7 +448,7 @@ def _roster_anchors(
             t0=t0,
             anchor_provenance=ibis.literal("schedule"),
         ).filter(t0 < ibis.literal(end))
-    return _roster_candidates(
+    candidates, checks = _roster_candidates(
         model,
         unit_source,
         base,
@@ -385,9 +456,10 @@ def _roster_anchors(
         match_unit=False,
         include_membership=include_membership,
     )
+    return AnchorTable(candidates, tuple(checks))
 
 
-def _event_anchors(model: Model, design: Design) -> tuple[ibis.Table, list[_AnchorCheck]]:
+def _event_anchors(model: Model, design: Design) -> AnchorTable:
     anchor = design.anchor
     assert isinstance(anchor, EventAnchor)
     assert design.unit is not None  # every entry point resolves the design first
@@ -422,14 +494,20 @@ def _event_anchors(model: Model, design: Design) -> tuple[ibis.Table, list[_Anch
         events = events.mutate(**{alias: timestamp_text(instant)})
         identity_text = events[alias]
     raw_timestamp = events[source.time_column]
-    checks: list[_AnchorCheck] = [
-        _null_check(events, physical_unit, "null_event_unit"),
-        _null_check(events, source.time_column, "null_event_timestamp"),
+    checks = [
+        _event_key_check(
+            events,
+            physical_unit,
+            source.time_column,
+            event_id_column,
+            ordered=(
+                (anchor.event, source.name) if anchor.occurrence in ("first", "nth") else None
+            ),
+        )
     ]
 
     if event_id_column is not None:
         event_id = events[event_id_column]
-        checks.extend(_unique_checks(events, event_id_column, "event_id", scope=(physical_unit,)))
         dtype = events.schema()[event_id_column]
         text = identity_text if identity_text is not None else event_id.cast("string")
         type_tag = str(dtype)
@@ -457,18 +535,6 @@ def _event_anchors(model: Model, design: Design) -> tuple[ibis.Table, list[_Anch
         selected = 1 if anchor.occurrence == "first" else anchor.n
         base = base.mutate(_anchor_ordinal=rank)
         base = base.filter(base._anchor_ordinal == selected)
-        if event_id_column is None:
-            keys = events.select(
-                _anchor_check_unit=events[physical_unit],
-                _anchor_check_timestamp=raw_timestamp,
-            )
-            ties = (
-                keys.group_by("_anchor_check_unit", "_anchor_check_timestamp")
-                .aggregate(_anchor_check_count=ibis._.count())
-                .filter(ibis._._anchor_check_count > 1)
-                .aggregate(invalid_count=ibis._.count())
-            )
-            checks.append(_tied_event_timestamps_check(anchor.event, source.name, ties))
     base = _range_filter_raw(model, base, "_raw_t0", design.anchor_range)
     precision = _precision_check(model, base, "_raw_t0", source_column=source.time_column)
     if precision is not None:
@@ -502,7 +568,7 @@ def _event_anchors(model: Model, design: Design) -> tuple[ibis.Table, list[_Anch
         .aggregate(invalid_count=ibis._.count())
     )
     checks.append(_integrity_check("ambiguous_event_identity", duplicates))
-    return candidates, checks
+    return AnchorTable(candidates, tuple(checks), checked_source=source.name)
 
 
 def compile_anchors(
@@ -535,13 +601,14 @@ def compile_anchors(
                     "unknown_event_filter_value", unknown.aggregate(invalid_count=ibis._.count())
                 )
             )
+    if isinstance(design.anchor, (FixedDate, Schedule)):
+        anchors = _roster_anchors(model, design, include_membership=include_membership)
+    elif isinstance(design.anchor, EventAnchor):
+        anchors = _event_anchors(model, design)
+    else:
+        raise _INVALID.error(reason="unsupported anchor variant")
+    checks = (*filter_checks, *anchors._checks)
     if persisted is not None:
-        if isinstance(design.anchor, (FixedDate, Schedule)):
-            _, source_checks = _roster_anchors(model, design, include_membership=include_membership)
-        elif isinstance(design.anchor, EventAnchor):
-            _, source_checks = _event_anchors(model, design)
-        else:
-            raise _INVALID.error(reason="unsupported anchor variant")
         if not isinstance(persisted, ibis.Table):
             raise TypeError("persisted anchor relation must be an Ibis table")
         required = {
@@ -558,19 +625,11 @@ def compile_anchors(
         timestamp_type = persisted.schema()["t0"]
         if not isinstance(timestamp_type, dt.Timestamp) or timestamp_type.timezone != "UTC":
             raise ValueError("persisted anchor timestamp must be UTC")
-        checks = [*filter_checks, *source_checks]
-        checks.extend(_unique_checks(persisted, "anchor_id", "event", scope=("unit",)))
-        checks.extend(
-            (
-                _null_check(persisted, "unit", "null_unit"),
-                _null_check(persisted, "t0", "null_anchor_time"),
-            )
+        checks = (
+            *checks,
+            _event_id_check(persisted, "anchor_id", scope=("unit",)),
+            _null_check(persisted, "unit", "null_unit"),
+            _null_check(persisted, "t0", "null_anchor_time"),
         )
-        return AnchorTable(table=persisted, _checks=tuple(checks))
-    if isinstance(design.anchor, (FixedDate, Schedule)):
-        table, checks = _roster_anchors(model, design, include_membership=include_membership)
-    elif isinstance(design.anchor, EventAnchor):
-        table, checks = _event_anchors(model, design)
-    else:
-        raise _INVALID.error(reason="unsupported anchor variant")
-    return AnchorTable(table=table, _checks=tuple([*filter_checks, *checks]))
+        return replace(anchors, table=persisted, _checks=checks)
+    return replace(anchors, _checks=checks)

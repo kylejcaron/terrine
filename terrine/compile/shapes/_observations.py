@@ -14,7 +14,7 @@ import terrine.reasons as reason_codes
 from terrine.compile.anchors import (
     AnchorTable,
     _precision_check,
-    _unique_checks,
+    _roster_key_check,
     _utc_column,
 )
 from terrine.compile.columns import CompiledStudy, compile_columns
@@ -148,7 +148,7 @@ def _bounds_relation(design: Design, model: Model):
     assert design.unit is not None  # every entry point resolves the design first
     unit_source = model.units[design.unit]
     raw = model._relation(TableRef(kind="table", name=unit_source.table))
-    checks = _unique_checks(raw, unit_source.key, "roster")
+    checks = [_roster_key_check(raw, unit_source.key)]
     projection = {"unit": raw[unit_source.key]}
     for name, column in (
         ("observed_from_raw", unit_source.observed_from),

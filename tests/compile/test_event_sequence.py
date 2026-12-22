@@ -4,12 +4,11 @@ import ibis
 import pyarrow as pa
 import pytest
 
-from terrine.compile.anchors import AnchorTable
-from terrine.compile.shapes.event_sequence import _identity_checks
+from terrine.compile.dispatch import compile_design
 from terrine.data import Budget, Coverage
 from terrine.model import Model
 from terrine.semantic.models import Catalog
-from terrine.spec import Design, EventAnchor, EventSequence
+from terrine.spec import Design, EventAnchor, EventPanelSpec, EventSequence, EventTime
 from terrine.windows import Window
 
 
@@ -760,28 +759,81 @@ def test_design_output_names_cannot_collide_with_sequence_columns(sequence_model
         ("u", None, "null_event_timestamp"),
     ],
 )
-def test_configured_identity_rejects_null_unit_or_timestamp(
+def test_sequence_checks_keys_of_a_source_its_anchor_did_not_read(
     sequence_model, unit, timestamp, check_key
 ):
     from terrine.errors import TerrineError
 
-    events = ibis.memtable(
+    sequence_model.con.create_table(
+        "visits",
         pa.table(
             {
-                "_unit": [unit],
-                "_timestamp": pa.array([timestamp], type=pa.timestamp("us", tz="UTC")),
-                "identity": ["event-1"],
+                "user_id": pa.array([unit], type=pa.string()),
+                "ts": pa.array([timestamp], type=pa.timestamp("us", tz="UTC")),
+                "event_id": ["event-1"],
             }
-        )
+        ),
     )
-    anchors = AnchorTable(
-        events,
-        tuple(_identity_checks(events, "_unit", "identity", configured=True)),
+    definition = sequence_model.catalog.model_dump(mode="python")
+    definition["sources"]["visits"] = {
+        "relation": {"kind": "table", "name": "visits"},
+        "time": "ts",
+        "units": {"user": "user_id"},
+        "events": ["visit"],
+        "properties": [],
+        "dimensions": [],
+    }
+    definition["events"]["visit"] = {"source": "visits", "column": None}
+    model = Model.from_catalog(
+        Catalog.model_validate(definition),
+        con=sequence_model.con,
+        readiness={name: Coverage("2025-01-01", "2025-01-02") for name in ("events", "visits")},
+        event_ids={"events": "event_id", "visits": "event_id"},
+    )
+    design = Design(
+        "user",
+        EventAnchor("signup"),
+        shape=EventSequence("visit", Window("0s", "2h"), max_events=5),
     )
     with pytest.raises(TerrineError) as error:
-        anchors.validate(execute=sequence_model.con.to_pyarrow)
+        compile_design(design, model).validate(execute=model.con.to_pyarrow)
     assert error.value.code == "terrine.compile.anchor_integrity"
     assert error.value.context["check_key"] == check_key
+
+
+@pytest.mark.parametrize(
+    ("shape", "features", "event_ids", "expected"),
+    [
+        (EventSequence("signup", Window("0s", "2h"), max_events=5), False, True, 1),
+        (EventSequence("signup", Window("0s", "2h"), max_events=5), True, True, 1),
+        (EventPanelSpec((-1, 0), "1d", -1), True, True, 1),
+        # Only the sequence looks for tied timestamps when the anchor keeps every event.
+        (EventSequence("signup", Window("0s", "2h"), max_events=5), False, False, 2),
+    ],
+    ids=["sequence", "sequence-selector", "panel-selector", "sequence-without-event-id"],
+)
+def test_anchor_source_keys_are_checked_once(sequence_model, shape, features, event_ids, expected):
+    model = Model.from_catalog(
+        sequence_model.catalog,
+        con=sequence_model.con,
+        readiness=sequence_model.readiness,
+        event_ids={"events": "event_id"} if event_ids else {},
+    )
+    design = Design(
+        "user",
+        EventAnchor("signup", "each"),
+        features={"previous": EventTime("signup", Window("-1h", "0s"))} if features else None,
+        shape=shape,
+    )
+    event_keys = {
+        "null_event_unit",
+        "null_event_timestamp",
+        "null_event_id",
+        "duplicate_event_id",
+        "tied_event_timestamps",
+    }
+    checks = compile_design(design, model)._anchors._checks
+    assert sum(dict(check.context).get("check_key") in event_keys for check in checks) == expected
 
 
 @pytest.mark.parametrize("has_history_match", [True, False])
@@ -858,7 +910,19 @@ def test_sequence_compiler_projects_dimension_backed_property(sequence_model, ha
     )
 
 
-def test_overlapping_dimension_history_refuses_before_event_identity_check(sequence_model):
+@pytest.mark.parametrize(
+    ("features", "code", "check_key"),
+    [
+        (None, "terrine.temporal.duplicate_history", None),
+        # A selector's events are checked after the history join, which repeats them.
+        (
+            {"previous": EventTime("signup", Window("-1h", "0s"))},
+            "terrine.compile.anchor_integrity",
+            "duplicate_event_id",
+        ),
+    ],
+)
+def test_overlapping_dimension_history_refusal(sequence_model, features, code, check_key):
     from terrine.errors import TerrineError
     from terrine.semantic.models import Dimension, Property, TableRef
 
@@ -915,12 +979,14 @@ def test_overlapping_dimension_history_refuses_before_event_identity_check(seque
     design = Design(
         "user",
         EventAnchor("signup"),
+        features=features,
         shape=EventSequence("signup", Window("0s", "2h"), max_events=5, properties=("region",)),
     )
     compiled = design.build(model)._compiled
     with pytest.raises(TerrineError) as error:
         compiled.validate(execute=model.con.to_pyarrow)
-    assert error.value.code == "terrine.temporal.duplicate_history"
+    assert error.value.code == code
+    assert error.value.context.get("check_key") == check_key
 
 
 def test_selected_property_named_normalized_unit_preserves_event_identity(sequence_model):

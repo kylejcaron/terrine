@@ -1120,6 +1120,28 @@ def test_filter_lowering_parity(column_model):
         )
 
 
+@pytest.mark.parametrize(
+    ("fact_id", "check_key"),
+    [("NULL", "null_event_id"), ("'same'", "duplicate_event_id")],
+)
+def test_fact_key_refusals_name_their_source_and_key(column_model, fact_id, check_key):
+    column_model.con.raw_sql(f"ALTER TABLE events ADD COLUMN fact_id VARCHAR DEFAULT {fact_id}")
+    definition = column_model.catalog.model_dump(mode="python")
+    definition["schema_version"] = 4
+    definition["sources"]["events"]["row_key"] = "fact_id"
+    model = Model.from_catalog(
+        Catalog.model_validate(definition),
+        con=column_model.con,
+        units=column_model.units,
+        readiness=column_model.readiness,
+    )
+    compiled = _compile(model, features={"total": agg("total", window=("-1d", "0s"))})
+    with pytest.raises(TerrineError) as error:
+        compiled.validate(execute=model.con.to_pyarrow)
+    assert error.value.code == "terrine.compile.anchor_integrity"
+    assert error.value.context == {"check_key": check_key, "source": "events", "key": "fact_id"}
+
+
 def test_property_state_identity_includes_source_membership(column_model):
     from terrine.frame import _feature_definition_hash
     from terrine.spec import StateObservations, StatePanel
