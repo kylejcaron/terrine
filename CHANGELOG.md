@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0a6
 
 - Incomplete survival records now have null `duration`, `event` and
   `event_time`. Previously they published partial values, such as a negative
