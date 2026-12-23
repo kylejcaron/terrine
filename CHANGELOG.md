@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The package's Documentation link now opens the guides on GitHub. It pointed to
+  a hosted site that was never published.
+
 ## 0.1.0a6
 
 - Incomplete survival records now have null `duration`, `event` and
