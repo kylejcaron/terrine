@@ -311,9 +311,10 @@ def _query_schema(con: Any, sql: str) -> Any:
 def owned_session(con: Any) -> BigQuerySession:
     """Open a private client, storage reader and session holding one snapshot.
 
-    The caller's client, and any session or job configuration it holds, is never
-    used for terrine's reads. Both owned clients use the caller's credentials, and
-    queries default to the caller's data project and dataset.
+    Terrine's reads never run on the caller's client or in its session. Both owned
+    clients use the caller's credentials, and queries default to the caller's data
+    project and dataset. Of the caller's default job settings, reads keep only the
+    bytes-billed cap and the labels.
     """
     from google.cloud import bigquery
     from google.cloud.bigquery_storage_v1 import BigQueryReadClient
@@ -335,10 +336,19 @@ def owned_session(con: Any) -> BigQuerySession:
         session_id = job.session_info.session_id if job.session_info is not None else None
         if not session_id:
             raise _snapshot_error("BigQuery did not open a session for the snapshot transaction")
-        client.default_query_job_config = bigquery.QueryJobConfig(
+        config = bigquery.QueryJobConfig(
             default_dataset=f"{project}.{dataset}" if dataset else None,
             connection_properties=[bigquery.ConnectionProperty("session_id", session_id)],
         )
+        defaults = caller.default_query_job_config
+        if defaults is not None:
+            # The client library stores an explicit cap of None as the text "None",
+            # which its own property cannot read back.
+            cap = defaults.to_api_repr().get("query", {}).get("maximumBytesBilled")
+            if cap not in (None, "None"):
+                config.maximum_bytes_billed = defaults.maximum_bytes_billed
+            config.labels = defaults.labels
+        client.default_query_job_config = config
         return BigQuerySession(client, storage, session_id)
     except BaseException as exc:
         _release_session(client, storage, session_id)
@@ -385,8 +395,9 @@ class BigQuerySession:
         self.storage = storage
         self.session_id = session_id
 
-    def check_query(self, sql: str) -> None:
+    def check_query(self, sql: str) -> str:
         check_routines(sql)
+        return sql
 
     def execute(self, con: Any, query: Any, sql: str) -> pa.Table:
         from ibis.backends.bigquery import _postprocess_arrow

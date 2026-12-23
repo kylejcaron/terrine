@@ -320,9 +320,7 @@ def _textual_network_query(raw: Any, query: str) -> tuple[str, frozenset[str]]:
         names = [column.name for column in cursor.description or ()]
         oids = [result.ftype(index) for index in range(len(names))]
     address_columns = frozenset(
-        name
-        for name, oid in zip(names, oids, strict=True)
-        if oid in _ADDRESS_TYPE_OIDS
+        name for name, oid in zip(names, oids, strict=True) if oid in _ADDRESS_TYPE_OIDS
     )
     if not address_columns:
         return query, address_columns
@@ -340,9 +338,9 @@ def _textual_network_query(raw: Any, query: str) -> tuple[str, frozenset[str]]:
     # The SQL has already passed the dialect parser/admission gate.
     admitted_query = pg_sql.SQL(query)  # ty: ignore[invalid-argument-type]
     return (
-        pg_sql.SQL("SELECT {} FROM ({}) AS terrine_address_source").format(
-            pg_sql.SQL(", ").join(projections), admitted_query
-        ).as_string(raw),
+        pg_sql.SQL("SELECT {} FROM ({}) AS terrine_address_source")
+        .format(pg_sql.SQL(", ").join(projections), admitted_query)
+        .as_string(raw),
         address_columns,
     )
 
@@ -419,9 +417,10 @@ class PostgresSession:
         raw.adapters.register_loader("macaddr", MacaddrBinaryLoader)
         raw.adapters.register_loader("macaddr8", MacaddrBinaryLoader)
 
-    def check_query(self, sql: str) -> None:
+    def check_query(self, sql: str) -> str:
         _parse_read_query_ast(sql, DIALECT)
         check_functions(self.raw, sql)
+        return sql
 
     def _rows(self, sql: str, schema: pa.Schema, chunk_size: int):
         struct = pa.struct(list(schema))

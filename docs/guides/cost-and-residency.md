@@ -63,6 +63,7 @@ exports are not capture transfers and remain at the export destination.
 | `Budget.max_output_bytes` | Cumulative Arrow bytes emitted by the selected output, checked before writing each export batch | Compressed Parquet size or peak query memory |
 | `Budget.max_scan_bytes` with strict policy | Independently verified scan bounds/enforceable caps for every read phase | A guessed estimate derived from output size |
 | Bounded Arrow batches/shards | Transfer/writer buffering | Backend query memory or total disk space |
+| [`maximum_bytes_billed` on the BigQuery client](#limit-and-inspect-warehouse-queries) | Bytes billed for each statement | The total for a build, or a strict `Budget.max_scan_bytes` request |
 
 Export manifests retain physical Parquet `byte_count` for storage and integrity;
 that value does not satisfy an Arrow-output budget. A capped export replay
@@ -113,6 +114,87 @@ does not certify a lower source scan bound. A reduced or no-change refresh
 requires complete current-revision evidence from the exact base generation,
 checked again under the dataset lease. Older/unknown evidence keeps the full
 graph and its ordinary unknown-cost refusals, even with an empty ChangeSet.
+
+## Limit and inspect warehouse queries
+
+### Cap what a BigQuery query can bill
+
+Set the cap, and any job labels, on the BigQuery client before you give the
+connection to the Model:
+
+```python
+import ibis
+from google.cloud import bigquery
+
+client = bigquery.Client(
+    project="my-project",
+    default_query_job_config=bigquery.QueryJobConfig(
+        maximum_bytes_billed=100 * 10**9,  # 100 GB for each statement
+        labels={"team": "growth"},
+    ),
+)
+con = ibis.bigquery.from_connection(client, dataset_id="shop")
+# Pass con to Model.from_tables or Model.from_catalog as usual.
+```
+
+Every statement Terrine submits to read data keeps the cap and the labels.
+Terrine ignores the client's other default job settings. A statement over the
+cap fails with BigQuery's own error, and the build returns no dataset.
+
+The cap applies to **each statement, not the whole build**. A build submits
+several statements, so its total can exceed the cap. Integrity checks read an
+event table's key columns over its full history, so leave room for them. To cap
+Terrine separately from your other queries, give it its own client.
+
+The cap and labels are tested offline only, not against live BigQuery.
+
+### Find the statement that failed
+
+When the database raises an error, you get its original exception with a note
+added at the end of the traceback. This is a DuckDB example, with DuckDB's SQL
+excerpt omitted:
+
+```text
+ConversionException: Conversion Error: Could not convert string 'oops' to DOUBLE when casting from source column raw
+...
+Terrine statement 2 (dataset rows) failed: 13,938 bytes of duckdb SQL. To see the SQL, set logging.getLogger("terrine.sql") to DEBUG and run again.
+```
+
+The note gives the statement's number, what it was for and the size of its SQL.
+Terrine's own refusals have no note. BigQuery and Snowflake also keep the SQL in
+their job or query history, so you may not need to run the build again.
+
+### Log the submitted SQL
+
+Nothing is logged by default. Turn it on with Python's standard logging:
+
+```python
+import logging
+
+logging.basicConfig()
+logging.getLogger("terrine.sql").setLevel(logging.DEBUG)
+```
+
+Each statement is logged just before it is submitted, with the same number as in
+the failure note:
+
+```text
+DEBUG:terrine.sql:statement 2 (dataset rows), duckdb:
+WITH ...
+```
+
+Logged SQL contains table and column names and **literal values from your
+design**, such as filter values. Check where your logs go before you turn it on.
+The log contains no result rows.
+
+Two cases differ:
+
+- **Staging:** the queries that copy its inputs, and the integrity checks on that
+  local copy, are not numbered or logged. Their failures have no note.
+- **Unverified backends:** statements are logged, but the text may not exactly
+  match what is sent. A database error becomes a
+  `terrine.backend.capability_unavailable` refusal with no note; the original
+  error is its `__cause__`.
 
 ## Recovery and measured evidence
 

@@ -85,9 +85,9 @@ def test_bounded_preview_caps_the_summary_read_but_not_the_checks(native_inputs,
     executed = []
     original = ExecutionContext.execute
 
-    def execute(self, query):
+    def execute(self, query, **kwargs):
         executed.append(ibis.to_sql(query, dialect="duckdb"))
-        return original(self, query)
+        return original(self, query, **kwargs)
 
     monkeypatch.setattr(ExecutionContext, "execute", execute)
     model = _model(native_inputs)

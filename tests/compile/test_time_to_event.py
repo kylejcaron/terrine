@@ -7,7 +7,8 @@ from terrine.data import Coverage, UnitSource
 from terrine.errors import TerrineError
 from terrine.model import Model
 from terrine.semantic.models import Catalog
-from terrine.spec import Design, EventAnchor, FixedDate, agg
+from terrine.spec import Design, EventAnchor, FixedDate, agg, event_time
+from terrine.spec.design import Treatment
 from terrine.spec.trajectory import TimeToEvent
 
 
@@ -172,6 +173,77 @@ def _collect(design, model, *, columns=None, monkeypatch=None):
     compiled.validate(execute=model.con.to_pyarrow)
     output = compiled.table if columns is None else compiled.table.select(*columns)
     return frame._normalize_output(model.con.to_pyarrow(output))
+
+
+@pytest.mark.parametrize(
+    ("end_event", "source", "statements", "code"),
+    [
+        # Event keys and anchor identity; the outcome reads the source already checked.
+        ("signup", "anchors", 2, "terrine.compile.anchor_integrity"),
+        ("churn", "outcomes", 3, "terrine.temporal.duplicate_event_id"),
+    ],
+)
+def test_outcome_event_ids_are_checked_once(end_event, source, statements, code):
+    from terrine.compile.dispatch import compile_design
+
+    con, model = _model()
+    try:
+        for table in ("anchors", "outcomes"):
+            con.raw_sql(
+                f"CREATE OR REPLACE TABLE {table} AS "
+                f"SELECT *, row_number() OVER () AS event_id FROM {table}"
+            )
+        model = Model.from_catalog(
+            model.catalog,
+            con=con,
+            readiness=model.readiness.sources,
+            event_ids={"anchors": "event_id", "outcomes": "event_id"},
+        )
+        design = Design("user", EventAnchor("signup"), shape=TimeToEvent(end_event))
+        compiled = compile_design(design, model)
+        executed = []
+
+        def execute(query):
+            executed.append(query)
+            return con.to_pyarrow(query)
+
+        compiled.validate(execute=execute)
+        assert len(executed) == statements
+
+        con.raw_sql(f"INSERT INTO {source} SELECT * FROM {source} LIMIT 1")
+        with pytest.raises(TerrineError) as error:
+            compiled.validate(execute=con.to_pyarrow)
+        assert error.value.code == code
+    finally:
+        con.disconnect()
+
+
+def test_survival_support_columns_follow_the_design_order():
+    con, model = _model()
+    try:
+        design = Design(
+            "user",
+            EventAnchor("signup", occurrence="first"),
+            features={
+                f"seen_{days}d": event_time("signup", window=(f"-{days}d", "0s"))
+                for days in range(1, 6)
+            },
+            treatment=Treatment("treated", known_at_t0=True),
+            shape=TimeToEvent("churn"),
+        )
+        compiled = design.build(model)._compiled
+        expected = [
+            column
+            for name in (*design.features, "treatment")
+            for column in (
+                compiled.columns[name].observed_from_column,
+                compiled.columns[name].observed_until_column,
+            )
+        ]
+        assert len(set(expected)) == 12
+        assert [name for name in compiled.table.columns if name in expected] == expected
+    finally:
+        con.disconnect()
 
 
 def test_nanosecond_axis_refuses_wide_fixed_anchor_and_cutoff_before_execution():

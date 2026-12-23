@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import ibis
@@ -10,11 +10,9 @@ import pyarrow as pa
 
 from terrine._names import available_name, canonical_name
 from terrine.compile.anchors import (
-    AnchorTable,
-    _null_check,
+    _event_key_check,
     _precision_check,
-    _tied_event_timestamps_check,
-    _unique_checks,
+    _uncovered,
     _utc_column,
 )
 from terrine.compile.columns import (
@@ -63,31 +61,6 @@ def _property_binding(source, name: str):
         if binding is not None:
             return binding
     raise KeyError(name)
-
-
-def _identity_checks(
-    events: ibis.Table,
-    unit: str,
-    identity: str,
-    *,
-    event_name: str = "",
-    source_name: str = "",
-    configured: bool,
-):
-    checks = [
-        _null_check(events, unit, "null_event_unit"),
-        _null_check(events, "_timestamp", "null_event_timestamp"),
-    ]
-    if configured:
-        return [*checks, *_unique_checks(events, identity, "event_id", scope=(unit,))]
-    ties = (
-        events.select(_unit=events[unit], _timestamp=events["_timestamp"])
-        .group_by("_unit", "_timestamp")
-        .aggregate(_count=ibis._.count())
-        .filter(ibis._._count > 1)
-        .aggregate(invalid_count=ibis._.count())
-    )
-    return [*checks, _tied_event_timestamps_check(event_name, source_name, ties)]
 
 
 def _validate_sequence_column_names(design: Design, sequence: EventSequence) -> None:
@@ -298,17 +271,15 @@ def compile_event_sequence(design: Design, model: Model) -> CompiledStudy:
     integrity_checks = list(base._anchors._checks)
     if timestamp_check is not None:
         integrity_checks.append(timestamp_check)
-    integrity_checks.extend(
-        _identity_checks(
-            identity_events,
-            "_unit",
-            event_id_column,
-            event_name=sequence.event,
-            source_name=source.name,
-            configured=configured_id is not None,
-        )
+    key_check = _event_key_check(
+        identity_events,
+        "_unit",
+        "_timestamp",
+        None if configured_id is None else identity_alias,
+        ordered=(sequence.event, source.name),
     )
-    anchor_table = AnchorTable(base._anchors.table, tuple(integrity_checks))
+    integrity_checks.extend(_uncovered(base._anchors, source.name, key_check))
+    anchor_table = replace(base._anchors, _checks=tuple(integrity_checks))
     history_checks = tuple(
         _HistoryValidation(dimensions[dimension.name], dimension) for dimension in source.dimensions
     )

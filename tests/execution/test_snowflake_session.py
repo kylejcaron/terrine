@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import ibis
 import ibis.expr.datatypes as dt
+import pyarrow as pa
 import pytest
 from sqlglot import exp, parse_one
 
@@ -52,6 +55,58 @@ def test_pin_keeps_an_explicit_historical_instant():
     pinned = parse_one(pin(sql, "2026-01-01 00:00:00.000000000 +0000"), read="snowflake")
     (table,) = pinned.find_all(exp.Table)
     assert "2025-01-01" in table.args["when"].sql(dialect="snowflake")
+
+
+def test_logged_sql_is_the_pinned_statement_snowflake_receives(monkeypatch, caplog):
+    pytest.importorskip("snowflake.connector")
+    from terrine.data import ExecutionSnapshot
+    from terrine.execution.inputs import ExecutionContext
+
+    submitted = []
+    rows = pa.table({"n": [1]})
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+        def execute(self, sql):
+            submitted.append(sql)
+
+        def fetch_arrow_all(self):
+            return rows
+
+        def fetch_arrow_batches(self):
+            return iter([rows])
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(_snowflake, "raw_connection", lambda _: SimpleNamespace(cursor=Cursor))
+    con = SimpleNamespace(compile=lambda query: ibis.to_sql(query, dialect="snowflake"))
+    context = ExecutionContext(
+        con,
+        ExecutionSnapshot(
+            snapshot_id=None,
+            backend="snowflake",
+            source_generations={},
+            input_binding_id=None,
+            replay_equivalence="unverified",
+        ),
+        lambda relation: relation,
+        _session=_snowflake.SnowflakeSession(con, _INSTANT, "2026-01-01 00:00:00.000000000 +0000"),
+    )
+    query = ibis.table({"n": "int64"}, name="events")
+    with caplog.at_level(logging.DEBUG, logger="terrine.sql"):
+        context.execute(query)
+        with context.to_arrow_batches(query) as reader:
+            assert reader.read_all().num_rows == 1
+    logged = [record.args[-1] for record in caplog.records if record.name == "terrine.sql"]
+    assert logged == submitted
+    assert len(submitted) == 2
+    assert all(sql.count("2026-01-01 00:00:00.000000000 +0000") == 1 for sql in submitted)
 
 
 def _qualified_names(sql: str) -> set[str]:

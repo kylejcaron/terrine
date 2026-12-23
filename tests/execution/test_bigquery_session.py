@@ -241,8 +241,58 @@ def test_closing_bigquery_batches_releases_the_download_without_draining(monkeyp
 
 
 @pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        (
+            {"maximum_bytes_billed": 10**9, "labels": {"team": "growth"}},
+            (10**9, {"team": "growth"}),
+        ),
+        (
+            {"maximum_bytes_billed": None, "labels": {"team": "growth"}},
+            (None, {"team": "growth"}),
+        ),
+        ({}, (None, {})),
+        (None, (None, {})),
+    ],
+    ids=["set", "explicit_none", "unset", "no_defaults"],
+)
+def test_reads_keep_the_callers_cap_and_labels(monkeypatch, settings, expected):
+    from google.cloud import bigquery as bq
+
+    submitted = []
+    result = SimpleNamespace(
+        to_arrow=lambda **_: pa.table({"driver_count": [1]}),
+        to_arrow_iterable=lambda **_: iter((_BATCH,)),
+    )
+    catalog = _catalog()
+    with offline_bigquery(monkeypatch, {"events": _EVENTS}, lambda _: result) as (owner, _, _):
+        owner.client.default_query_job_config = (
+            None if settings is None else bq.QueryJobConfig(**settings)
+        )
+        offline = bq.Client.query_and_wait
+
+        def query_and_wait(client, sql, **kwargs):
+            defaults = client.default_query_job_config
+            submitted.append((defaults.maximum_bytes_billed, defaults.labels))
+            return offline(client, sql, **kwargs)
+
+        monkeypatch.setattr(bq.Client, "query_and_wait", query_and_wait)
+        with _bigquery.PROVIDER.open_execution(catalog, owner) as context:
+            table = context.resolve(catalog.sources["events"].relation)
+            context.execute(table.count())
+            with context.to_arrow_batches(table) as reader:
+                reader.read_all()
+    assert submitted == [expected, expected]
+
+
+@pytest.mark.parametrize(
     ("phase", "message", "exact"),
     [
+        (
+            "submit",
+            "Query exceeded limit for bytes billed: 1000000. 10485760 or higher required.",
+            False,
+        ),
         ("submit", "BIGNUMERIC overflow: value exceeds the supported range", True),
         ("download", "NUMERIC overflow: value exceeds the supported range", True),
         ("submit", "Floating point overflow in SUM", False),
@@ -250,7 +300,9 @@ def test_closing_bigquery_batches_releases_the_download_without_draining(monkeyp
     ],
 )
 def test_bigquery_preserves_arithmetic_failures_and_rolls_back(monkeypatch, phase, message, exact):
-    failure = RuntimeError(message)
+    from google.api_core.exceptions import BadRequest
+
+    failure = BadRequest(message)
 
     def download(**kwargs):
         yield _BATCH
@@ -263,7 +315,7 @@ def test_bigquery_preserves_arithmetic_failures_and_rolls_back(monkeypatch, phas
 
     catalog = _catalog()
     with offline_bigquery(monkeypatch, {"events": _EVENTS}, submit) as (owner, _, controls):
-        with pytest.raises((RuntimeError, TerrineError)) as caught:
+        with pytest.raises((BadRequest, TerrineError)) as caught:
             with _bigquery.PROVIDER.open_execution(catalog, owner) as context:
                 table = context.resolve(catalog.sources["events"].relation)
                 with context.to_arrow_batches(table) as reader:

@@ -163,9 +163,9 @@ def main():
             original_execute = ExecutionContext.execute
             changed = False
 
-            def execute_then_write(self, query):
+            def execute_then_write(self, query, **kwargs):
                 nonlocal changed
-                result = original_execute(self, query)
+                result = original_execute(self, query, **kwargs)
                 if not changed:
                     # Commit a real competing write after the first actual check.
                     writer.execute("UPDATE events SET value = -1")

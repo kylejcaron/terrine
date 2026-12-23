@@ -58,7 +58,7 @@ def test_postgres_query_check_verifies_deep_statements_from_any_caller():
     raw = _Raw()
     session = PostgresSession(raw)
     deep = "SELECT " + "(" * 30 + "COALESCE(value, 0)" + ")" * 30 + " AS value FROM events"
-    assert _from_depth(120, lambda: session.check_query(deep)) is None
+    assert _from_depth(120, lambda: session.check_query(deep)) == deep
     ((_, (names, _schemas)),) = raw.queries
     assert "coalesce" in names
 

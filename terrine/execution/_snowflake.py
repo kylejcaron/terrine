@@ -608,8 +608,10 @@ class SnowflakeSession:
                         f"relation {item.name!r} was replaced or altered during execution"
                     )
 
-    def check_query(self, sql: str) -> None:
+    def check_query(self, sql: str) -> str:
+        """Admit the SQL and return it with every table pinned to the snapshot."""
         check_routines(sql)
+        return pin(sql, self.stamp)
 
     def execute(self, con: Any, query: Any, sql: str) -> pa.Table:
         from ibis.backends.snowflake.converter import SnowflakePyArrowData
@@ -618,7 +620,7 @@ class SnowflakeSession:
         target = query.as_table().schema().to_pyarrow()
         with raw_connection(con).cursor() as cursor:
             with _query_refusal():
-                cursor.execute(pin(sql, self.stamp))
+                cursor.execute(sql)
             self.verify()
             with _query_refusal(), _arrow_refusal():
                 result = cursor.fetch_arrow_all()
@@ -636,7 +638,7 @@ class SnowflakeSession:
             cursor = raw_connection(con).cursor()
             resources.callback(cursor.close)
             with _query_refusal():
-                cursor.execute(pin(sql, self.stamp))
+                cursor.execute(sql)
             # The statement has completed and its result is held by Snowflake:
             # identity is settled before any batch reaches the caller.
             self.verify()
