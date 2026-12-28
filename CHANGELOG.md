@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0a7
 
 - **Breaking:** `Model.from_increment` and its `terrine.increment.*` refusal codes
   are removed. It needed the `increment.semantics` module of increment 0.1, which
