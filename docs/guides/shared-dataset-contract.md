@@ -4,7 +4,7 @@
 arms and says how sure you can be. Terrine builds the table to analyze. This page
 shows that a Terrine frame goes into `incr.analyze` as it is, that the result
 equals the one increment gets from its own day table, and where the two count
-time differently. It was measured with increment 0.2.0a1.
+time differently. It was measured with increment 0.2.0a2.
 
 ## Run the comparison
 

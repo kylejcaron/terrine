@@ -2492,7 +2492,7 @@ wheels = [
 
 [[package]]
 name = "increment"
-version = "0.2.0a1"
+version = "0.2.0a2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "narwhals" },
@@ -2501,9 +2501,9 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/8d/cfad5b2f54d5b26dd0b68ba56c7f25128d386ed9fc802ace3db04ded819b/increment-0.2.0a1.tar.gz", hash = "sha256:6b6ac7cace4828343e587f4db5684d14c4c5f760f5464cab50f4499bd547ce03", size = 478553, upload-time = "2026-12-28T20:18:23.47Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c2/f4/4df6c8479169a66dbaa9bd58037651bea738bf69d3cfdc3bc9bbb46eebd6/increment-0.2.0a2.tar.gz", hash = "sha256:e23472873bb49cfdca0ea07d200aa7a00290140bbd06e0a508453e62e63fd555", size = 478766, upload-time = "2026-12-28T21:14:50.343Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/74/8c/9eac82432dd448772d2e282b9e2b816a3dda847a0fc1887c7515bd4e9a6e/increment-0.2.0a1-py3-none-any.whl", hash = "sha256:129174ff5eadf94618bf0b5b000933d4d674bf682a0dcd425543e111a2650489", size = 555695, upload-time = "2026-12-28T20:18:22.138Z" },
+    { url = "https://files.pythonhosted.org/packages/73/39/77f65964804e6b3245b74f62d54f837038e14d67cd759e45e7654d454147/increment-0.2.0a2-py3-none-any.whl", hash = "sha256:173818021fb5a74c4b97b388d555dd1972775299d34580234bf9294594681925", size = 555971, upload-time = "2026-12-28T21:14:48.93Z" },
 ]
 
 [[package]]
@@ -6131,7 +6131,7 @@ requires-dist = [
     { name = "ibis-framework", extras = ["duckdb"], marker = "extra == 'duckdb'", specifier = ">=11,<13" },
     { name = "ibis-framework", extras = ["postgres"], marker = "extra == 'postgres'", specifier = ">=12,<13" },
     { name = "ibis-framework", extras = ["snowflake"], marker = "extra == 'snowflake'", specifier = ">=12,<13" },
-    { name = "increment", marker = "extra == 'increment'", specifier = ">=0.2.0a1,<0.3" },
+    { name = "increment", marker = "extra == 'increment'", specifier = ">=0.2.0a2,<0.3" },
     { name = "increment-metrics", marker = "extra == 'metric-definitions'", specifier = ">=0.1.0a1,<0.2" },
     { name = "lifelines", marker = "extra == 'lifelines'", specifier = ">=0.30,<1" },
     { name = "numpy", specifier = ">=2.1,<3" },

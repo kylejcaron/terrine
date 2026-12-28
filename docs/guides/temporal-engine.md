@@ -1,7 +1,7 @@
 # Native temporal catalogs
 
-Terrine's native `Catalog` describes source relations and their meaning without
-requiring the optional increment adapter. A catalog can be constructed from a
+Terrine's native `Catalog` describes source relations and their meaning, and needs
+no optional package. A catalog can be constructed from a
 Python mapping with `Catalog.model_validate(...)` or loaded from safe YAML with
 `load_catalog(path)`. YAML text uses the same strict version-3 schema gate;
 unknown fields, duplicate YAML keys, unsafe YAML tags, and unsupported schema

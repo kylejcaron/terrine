@@ -2,7 +2,7 @@
 
 Terrine builds the table and [increment](https://getincrement.io/docs/) analyzes the
 experiment. Neither needs the other. Two things work together, checked with increment
-0.2.0a1 on DuckDB:
+0.2.0a2 on DuckDB:
 
 - A Terrine frame goes into `incr.analyze` as it is.
 - Both read their metrics from one file.
