@@ -17,8 +17,8 @@ uv run pytest -q integration/handoffs
 
 DoWhy 0.14 supports Python 3.12 and 3.13 but not 3.14; its extra is inactive on 3.14.
 The other extras remain independently selectable. CI runs all five on 3.12.
-Increment remains an independent optional [semantic adapter](increment-compatibility.md),
-never a requirement for these workflows. sklearn/Arrow keeps the existing ML
+To analyze an experiment, hand a frame to [increment](increment-compatibility.md);
+it is never a requirement for these workflows. sklearn/Arrow keeps the existing ML
 staging boundary: these workflows are not a replacement for labeled training exports.
 
 For local consumers, start with a verified `MaterializedFrame`:

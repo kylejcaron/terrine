@@ -111,7 +111,6 @@ jobs:
           --splitting-algorithm duration_based_chunks
           --durations-path integration/.test_durations
           --ignore=integration/parity
-          --ignore=integration/compat/test_increment_metric_frames.py
           --ignore=integration/handoffs
       # The same known answers compiled through the portable base expression
       # policy; about twenty seconds beside the native run.
@@ -184,13 +183,13 @@ jobs:
         run: uv sync --group dev --extra duckdb --extra pandas --extra sketches
       - run: /usr/bin/time -f "terrine-pytest-cpu %U %S" uv run pytest -n auto tests/temporal/test_sketches.py tests/spec/test_sketch_refusal.py tests/compile/test_nonadditive.py -q
       - name: Sync increment compatibility extras
-        run: uv sync --locked --group dev --extra duckdb --extra increment
+        run: uv sync --locked --group dev --extra duckdb --extra increment --extra metric-definitions
       - run: >-
           /usr/bin/time -f "terrine-pytest-cpu %U %S" uv run pytest -n auto tests/compat tests/parity
           --ignore=tests/compat/test_shared_metrics.py
       - run: >-
           /usr/bin/time -f "terrine-pytest-cpu %U %S" uv run pytest -n auto
-          integration/parity integration/compat/test_increment_metric_frames.py
+          integration/parity
       - name: Sync the metric definitions extra
         run: uv sync --locked --group dev --extra duckdb --extra metric-definitions
       - run: >-

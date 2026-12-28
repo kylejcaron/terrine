@@ -1,108 +1,143 @@
 # Shared-dataset contract: increment and Terrine
 
-This pilot measures a fixed-cohort value shape through increment's public
-per-unit panel API and Terrine's native `Model`/`Design`/`Frame` workflow. It
-does not propose a shared runtime, dependency reversal, or changes to either
-library's temporal rules. The optional increment dependency is pinned to
-`increment==0.1.0a2`.
+[increment](https://getincrement.io/docs/) analyzes experiments: it compares the
+arms and says how sure you can be. Terrine builds the table to analyze. This page
+shows that a Terrine frame goes into `incr.analyze` as it is, that the result
+equals the one increment gets from its own day table, and where the two count
+time differently. It was measured with increment 0.2.0a1.
 
-## Executable comparison
-
-The deterministic fixture is `tests/parity/test_increment_frames.py`; the
-DuckDB example is `examples/increment_parity.py`. Run:
+## Run the comparison
 
 ```sh
 uv sync --extra increment --extra duckdb
-uv run pytest tests/parity/test_increment_frames.py integration/parity -q
+uv run pytest tests/parity integration/parity -q
 uv run python examples/increment_parity.py
 ```
 
-Increment receives one row per `(unit, day)` made by bucketing and aggregating
-the same raw event and order records used to populate Terrine's native DuckDB
-tables. It enters through `increment.frame.from_unit_panel(...)`; the per-unit
-exports use the returned public `FramePanelSource.unit_frame(...)`. Terrine
-builds from real DuckDB tables, an explicit `UnitSource` roster, distinct
-`events`/`orders` source coverage, and a fixed-date Design. Four units are kept,
-including a no-activity unit. The values are small hand-checkable integers.
+[The example](../../examples/increment_parity.py) starts from eight users, their
+exposures and their orders, small enough to check by hand. It analyzes them twice:
 
-The day-aligned comparison anchors at midnight. Increment's public panel
-`unit_frame` call is unwindowed and sums the post-exposure day rows available in
-the input (the only post-exposure date here is day zero); Terrine independently
-applies its exact half-open `[0d, 1d)` window over that same day support. This
-compares sorted unit keys, per-unit amount and event-count totals, a pre-period
-amount feature, and ratio numerator/denominator separately. A longer Terrine
-label extends past the declared source coverage. The corresponding increment
-panel spec declares `window_days=3` and `observation_end`; its aggregate total
-moments censor every unit at that maturity, while its public per-unit
-`unit_frame` refuses to export a windowed metric. The test checks both outcomes.
+- **From a Terrine frame:** one row per user. `t0` is the exposure, the arm is the
+  frame's `treatment`, and the windows have already been applied.
+- **From a day table:** one row per user and day, made with one SQL query. Here
+  increment applies the window: `incr.mean("revenue", days=2)`.
 
-A separate noon-anchor fixture contains (a) an event exactly at noon and (b)
-activity earlier on that same calendar day. Terrine includes the equality event
-under its `>= t0` window start and excludes the earlier event. Increment's
-public panel has only a date/day grain: its day-zero bucket includes both
-records, and cannot decide whether either timestamp was before, equal to, or
-after an intraday anchor. The measured difference is therefore an intentional
-day-grain-versus-instant-grain expressibility difference, not an arithmetic bug.
-It is not evidence that this public panel path implements increment's separate
-raw-query strict boundary.
+The frame needs no conversion. Its Arrow, pandas and Polars forms gave the same
+result:
 
-The installed increment source documents that raw query path explicitly:
-`increment/query/builders.py:1109-1120` filters ordinary post-exposure raw events
-with `ts > first_exposure_ts` before day aggregation, while
-`increment/query/builders.py:1252-1264` chooses `>` or `>=` according to
-`include_exposure`. The frame-panel API is a different seam: its public
-constructor requires a day-grain date (`increment/frame.py:1742-1775`), day
-elapsed time is computed in whole calendar days (`increment/_frame_panel.py:76-107`),
-and post-exposure admission includes day index zero
-(`increment/_frame_panel.py:282-307`; `increment/_frame_moments.py:713-724`).
-Thus an instant-equality comparison cannot be inferred from frame-panel rows;
-the example reports the observed panel-versus-instant difference instead of
-rewriting either path.
-
-## Capability matrix
-
-| Capability | Evidence path | Observed result and classification |
-|---|---|---|
-| Fixed cohort, sorted per-unit keys, no-event unit | Increment `from_unit_panel`/`unit_frame` versus Terrine's explicit roster | Match: both return `u1`–`u4`; `u4` has zero amount and count on both sides. |
-| Amounts and event counts | Day-aligned common-support fixture | Match: post-period revenue 23/17/19/0 and order counts 3/1/1/0. Terrine returns exact decimals; increment returns floats. |
-| Pre-period covariate | Constant per-unit covariate export versus a Terrine pre-period window | Match: 5/13/0/0. |
-| Ratio components | `unit_frame` `y`/`y_den` versus Terrine's separate numerator/denominator measures | Match: (23, 6), (17, 4), (19, 5), (0, 0). |
-| Intraday boundary | Noon t0 with an earlier same-day event and an equality event | Intentional information loss: increment's panel API buckets to date (`u1` = 23); Terrine's instant window gives 18, including the equality event and excluding the earlier same-day amount 5. |
-| Strict raw timestamp boundary | Increment raw query source uses `>` for ordinary post-exposure stats and conditionally `>=` when `include_exposure` is true | Intentional semantic difference from Terrine's `>=` start, classified from installed source only. The builder is not exported publicly, so this public-API pilot does not execute it. |
-| Fixed-window per-unit export | Windowed increment panel metric passed to `unit_frame` | Intentional public shape limitation: refusal `source.frame.unit_frame_panel` observed (`increment/frame.py:1294-1325`). `moments(..., grain="asof")` is aggregate, not a per-unit replacement. |
-| Incomplete follow-up and source coverage | Terrine readiness on two sources, plus increment `observation_end` | Consistent: Terrine's 3-day outcome is null for every unit; increment total moments are empty because all four units are censored at `observation_end`. Increment's panel input has no per-source coverage contract. |
-
-## Migration implications
-
-The exercised compatible value shape is a fixed cohort of per-unit amounts,
-counts, covariates, and ratio components when input has already been reduced to
-a shared day support. It does not establish that increment's public panel
-per-unit exporter executes an arbitrary fixed-duration window: the API rejects
-windowed `unit_frame` exports, although the panel's aggregate moments path has
-window/censoring support (`increment/frame.py:1287-1325, 1153-1279`).
-
-A future shared engine would need to express temporal grain and boundary
-inclusivity rather than implicitly bucket instants to days. It would also need
-per-source coverage/completeness and incomplete-label reasons as first-class
-state. Those are requirements for a future interface proposal, not
-implementation work authorized by this pilot. The test/example do not measure
-panel materialization at scale, dimensions, filters, winsorization, calendar
-averages, DST, clustering, or causal estimands.
-
-### Executed results
-
-Python 3.13.5, increment 0.1.0a2, ibis-framework 12.0.0, DuckDB 1.5.6 and
-PyArrow 23.0.1. `uv run pytest tests/parity/test_increment_frames.py -q -m ""`: 3 passed.
-`uv run python examples/increment_parity.py` printed:
-
-```text
-increment 3-day total moments: [] (all units censored at the supplied observation_end)
-u1: pre=Decimal('5'); revenue=Decimal('23'); orders=3; ratio=(23.0, 6.0); long_outcome=None
-u2: pre=Decimal('13'); revenue=Decimal('17'); orders=1; ratio=(17.0, 4.0); long_outcome=None
-u3: pre=Decimal('0'); revenue=Decimal('19'); orders=1; ratio=(19.0, 5.0); long_outcome=None
-u4: pre=Decimal('0'); revenue=Decimal('0'); orders=0; ratio=(0.0, 0.0); long_outcome=None
-day-grain boundary: increment u1 day-0 revenue=23.0; Terrine noon-to-next-day revenue=Decimal('18'); difference=Decimal('5.0')
+```python
+incr.analyze(
+    frame.to_pyarrow(),
+    unit="unit",
+    arm="treatment",
+    control="old",
+    metrics=[incr.mean("revenue"), incr.ratio("revenue", "items")],
+)
 ```
 
-Increment also warned that censoring dropped 4 of 4 enrolled units for the
-3-day metric. No mismatch on matched support was classified as a bug.
+The example prints:
+
+```text
+Two days from exposure, from the Terrine frame:
+metric         arm  control  treatment  effect  effect_lower  effect_upper  scale  p_value  finding       reason
+revenue        new  14.2500  25.2500    0.7719  -0.3843       4.0997        lift   0.23     inconclusive  null
+orders         new  1.2500   1.5000     0.2500  -1.6348       2.1348        diff   0.735    inconclusive  unreliable_lift
+revenue/items  new  3.8000   10.1000    1.6579  0.5939        3.4321        lift   0.0071   higher        null
+adjusted       new  14.2500  25.2500    0.9192  -0.2925       4.2059        lift   0.155    inconclusive  null
+95% intervals
+unreliable_lift: an arm's value is too close to zero for its noise
+note: revenue/items new: a mean denominator is imprecise, so the ratio's interval may be unreliable
+note: adjusted new: an arm has fewer than 30 units: adjusting for 'before' then makes intervals too narrow
+
+Two days from exposure, from the day table:
+metric         arm  control  treatment  effect  effect_lower  effect_upper  scale  p_value  finding       reason
+revenue        new  14.2500  25.2500    0.7719  -0.3843       4.0997        lift   0.23     inconclusive  null
+orders         new  1.2500   1.5000     0.2500  -1.6348       2.1348        diff   0.735    inconclusive  unreliable_lift
+revenue/items  new  3.8000   10.1000    1.6579  0.5939        3.4321        lift   0.0071   higher        null
+adjusted       new  14.2500  25.2500    0.9192  -0.2925       4.2059        lift   0.155    inconclusive  null
+95% intervals
+unreliable_lift: an arm's value is too close to zero for its noise
+note: revenue/items new: a mean denominator is imprecise, so the ratio's interval may be unreliable
+note: adjusted new: an arm has fewer than 30 units: adjusting for 'before' then makes intervals too narrow
+
+Three days, which only users exposed on January 3 have completed:
+  a1 21 None
+  a2 17 None
+  a3 None incomplete_coverage
+  a4 None incomplete_coverage
+  b1 42 None
+  b2 31 None
+  b3 None incomplete_coverage
+  b4 None incomplete_coverage
+metric      arm  control  treatment  effect  effect_lower  effect_upper  p_value  finding
+revenue_3d  new  19.0000  36.5000    0.9211  -0.2093       3.6675        0.0833   inconclusive
+effects are lifts, relative to control; 95% intervals
+note: revenue_3d: units without a value are left out: 2 of 4 in 'new', 2 of 4 in 'old'
+metric   arm  control  treatment  effect  effect_lower  effect_upper  p_value  finding
+revenue  new  19.0000  36.5000    0.9211  -0.2093       3.6675        0.0833   inconclusive
+effects are lifts, relative to control; 95% intervals
+note: revenue: 4 of 8 units entered too late for their window to be over, and are left out
+
+Average revenue of one day when exposure is at noon:
+  24 hours from noon (Terrine): old 13.5, new 17.75
+  day of exposure (day table): old 11.5, new 17.75
+```
+
+The two-day tables are equal in every number, and so are the three-day ones. With
+four users per arm the intervals are only there to be compared.
+
+## What was compared
+
+| Comparison | In increment 0.2 | Result |
+| --- | --- | --- |
+| Amounts and counts over whole days | `days=` on a metric of the day table | Equal: averages, effects, intervals and p-values |
+| Amount before exposure | `covariate="before"`, one value per user | Equal, as is the adjusted effect |
+| Ratio | `incr.ratio("revenue", "items")` | Equal: 57/15 and 101/10 |
+| Window that has not ended | Those users are left out, with a note | The same users have no value in the frame |
+| Exposure at noon | The day table counts the whole day of exposure | Different, see below |
+| One row per user | `exposures.units(spec)`, for warehouse tables only | Equal for all eight users, in a separate run |
+
+increment gives no per-user rows of a dataframe's day table, so that comparison
+is not in the example or the tests. For warehouse tables install
+`increment[warehouse]`.
+
+## Exposure during the day
+
+A day table has no times, so increment counts calendar days and the day of
+exposure is the first. Terrine counts elapsed time from `t0`. For a one-day
+window and an exposure at noon on January 3, user `a1` gets:
+
+| Order of `a1` | Amount | Day table | Terrine |
+| --- | --- | --- | --- |
+| January 3, 08:00, before exposure | 3 | counted | not counted |
+| January 3, 12:00, at the instant of exposure | 7 | counted | counted |
+| January 4, 09:00, within 24 hours | 11 | not counted | counted |
+| Total | | 10 | 18 |
+
+That is the whole difference between the averages 11.5 and 13.5. To get
+increment's days from Terrine, use midnight of the day of exposure as `t0`, as the
+example does with `seen_midnight`.
+
+increment's warehouse reader does see times. It takes an order at the very instant
+of exposure as neither before nor after it, while Terrine
+[counts it as after](library-handoffs.md#events-exactly-at-t0). For `a1` it gave 0:
+the 7 is dropped, and the 11 falls on the second calendar day.
+
+## Before you analyze a frame
+
+- **Outcomes without a value.** `incr.analyze` refuses a frame with an unfinished
+  window (`missing_values`) and offers `missing="zero"` or `missing="skip"`. Use
+  `"skip"`: these outcomes are unknown, not zero. The `__reason` column says why.
+- **Users without events.** Terrine takes users from the roster, so `a4`, who never
+  orders, is in the frame with 0. A day table needs a row for such a user, or
+  increment does not know of them.
+- **The last complete day.** Terrine takes it from `complete=`. In a day table it is
+  the last day with a value, so write rows for that day even if nothing happened.
+  Without the rows of January 5, the two-day metric lost the four users exposed on
+  January 4.
+- **`t0` as a day.** increment refuses a time with a time zone in `date=` or
+  `exposed=` unless it is midnight. Convert `t0` to a date in the time zone of your
+  days first.
+
+To let both packages read their metrics from one file, see
+[using Terrine with increment](increment-compatibility.md#one-metrics-file-for-both).

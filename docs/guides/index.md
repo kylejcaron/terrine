@@ -51,5 +51,6 @@
 ## Optional semantic definitions
 
 - [Semantic-layer interoperability](semantic-layer-interop.md).
-- [increment compatibility](increment-compatibility.md).
-- [Shared dataset contract](shared-dataset-contract.md).
+- [Using Terrine with increment](increment-compatibility.md).
+- [Shared dataset contract](shared-dataset-contract.md): the same experiment from a
+  Terrine frame and from increment's day table.

@@ -19,7 +19,7 @@ def test_backend_metadata_imports_without_optional_drivers_or_dataframes():
 import builtins
 original = builtins.__import__
 blocked = ('duckdb', 'ibis.backends.duckdb', 'snowflake', 'google.cloud',
-           'psycopg', 'psycopg2', 'pandas', 'polars', 'dbt', 'increment',
+           'psycopg', 'psycopg2', 'pandas', 'polars', 'dbt', 'increment', 'increment_metrics',
            'airflow', 'dagster', 'datasketches', 'doubleml', 'dowhy', 'duckreg',
            'lifelines', 'diff_diff', 'sklearn', 'torch')
 def guarded(name, *args, **kwargs):

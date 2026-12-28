@@ -10,14 +10,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-class _NoIncrement(importlib.abc.MetaPathFinder):
+class _NoSharedMetrics(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == "increment" or fullname.startswith("increment."):
+        if fullname == "increment_metrics" or fullname.startswith("increment_metrics."):
             raise AssertionError("native study workflow imported optional semantics")
         return None
 
 
-sys.meta_path.insert(0, _NoIncrement())
+sys.meta_path.insert(0, _NoSharedMetrics())
 
 # Imports follow the blocker so native-path isolation is exercised during import.
 import ibis  # noqa: E402

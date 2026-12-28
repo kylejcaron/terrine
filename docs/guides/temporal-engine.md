@@ -378,7 +378,7 @@ silently approximated.
 
 Explicit fixed and training-fitted winsorization is available on dataset
 Frames at a serialized post-aggregation stage; it does not change the source
-metric or silently reinterpret adapter declarations. See
+metric, and a `winsorization` declared on a catalog metric is refused. See
 [frozen winsorization](ml-staging.md#frozen-winsorization) for train-only exact
 thresholds, immutable artifacts, supported types, and scoring reuse.
 

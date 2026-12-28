@@ -78,7 +78,6 @@ _RECOVERY = {
     "execution": ("backend-compatibility.md", "Use owned native sessions or retained inputs."),
     "export": ("library-handoffs.md", "Satisfy shared preflight and the library shape contract."),
     "filter": ("temporal-engine.md", "Use typed, known filters and complete dimension histories."),
-    "increment": ("increment-compatibility.md", "Use the supported extra or a native Catalog."),
     "lifelines": ("library-handoffs.md", "Use per-unit records to retain delayed-entry history."),
     "metadata": (
         "temporal-engine.md",
@@ -134,7 +133,6 @@ _PROVISIONAL_REFUSAL_FAMILIES = frozenset(
         "diff_diff",
         "execution",
         "export",
-        "increment",
         "lifelines",
         "runtime",
         "simulate",

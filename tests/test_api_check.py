@@ -22,9 +22,12 @@ _RELEASE = {
     "model.py": (
         '__all__ = ["Model"]\n\n\n'
         "class Model:\n"
-        "    def from_tables(self, units, events):\n        pass\n\n"
-        "    @classmethod\n"
-        "    def from_increment(cls, path, con):\n        pass\n"
+        "    def from_tables(self, units, events):\n        pass\n"
+    ),
+    "frame.py": (
+        '__all__ = ["Frame"]\n\n\n'
+        "class Frame:\n"
+        "    def stage(self, table, budget):\n        pass\n"
     ),
 }
 
@@ -66,9 +69,9 @@ def _changed(path: str, old: str, new: str) -> dict[str, str]:
             id="provisional-function-through-aliases",
         ),
         pytest.param(
-            "model.py",
-            "from_increment(cls, path, con)",
-            "from_increment(cls, path)",
+            "frame.py",
+            "stage(self, table, budget)",
+            "stage(self, table)",
             [],
             id="provisional-method-of-stable-class",
         ),

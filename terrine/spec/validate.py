@@ -710,7 +710,7 @@ def _expression(
         raise UNSUPPORTED_TRANSFORM.error(
             transform=type(metric.transforms[0]).__name__,
             route=(
-                "Remove the adapter transform declaration. For winsorization, use "
+                "Remove the metric's winsorization from the catalog. To cap values, use "
                 "explicit post-aggregation Frame.winsorize limits or training-fitted limits."
             ),
         )

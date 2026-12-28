@@ -109,7 +109,7 @@ for feature in ('quantile', 'approx_distinct', 'warehouse_preflight'):
     subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
 
 
-@pytest.mark.parametrize("constructor", ["from_catalog", "from_tables", "from_increment"])
+@pytest.mark.parametrize("constructor", ["from_catalog", "from_tables"])
 def test_model_binding_flag_is_boolean(constructor):
     kwargs = {"con": Unregistered(), "allow_unverified": "true"}
     if constructor == "from_tables":

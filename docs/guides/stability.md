@@ -20,9 +20,8 @@ From 1.0, breaking changes happen only in a major release.
 - `terrine.spec`, except provisional transforms and members listed below.
 - `terrine.windows`, including `Window`, `Duration` and `Months`.
 - `terrine.errors` and refusal codes raised by stable names.
-- `terrine.dataset`, `terrine.model` (including `Catalog` and `Readiness`, except
-  `Model.from_increment`) and `terrine.frame`, except provisional members listed
-  below.
+- `terrine.dataset`, `terrine.model` (including `Catalog` and `Readiness`) and
+  `terrine.frame`, except provisional members listed below.
 - The input declarations and metric types exported by `terrine.data`, including
   `EventMetric` and `Ratio`; returned metadata records are provisional.
 - `terrine.reasons`: the missing-value reason vocabulary.
@@ -48,8 +47,7 @@ changelog entry:
   exported by `terrine.data`;
 - `Sequential`, `EventPanel`, `CalendarPanel`, `CalendarComparisonPanel`,
   `matched_t0` and `CalendarComparisonSpec`;
-- `windows.duration`, `approx_distinct`, `approx_quantile` and
-  `Model.from_increment`;
+- `windows.duration`, `approx_distinct` and `approx_quantile`;
 - `VerifiedInputBinding`, `ChangeSet`, `RefreshPlan`, `DatasetManifest`, lower-level
   data, filter and JSON aliases, and concrete expression result records when
   they appear in stable signatures. These types describe variants and returned
@@ -109,7 +107,7 @@ that version.
 It resolves the stable surface from exports: every name in a stable facade's
 `__all__`, followed through re-exports to its definition, with that definition's
 members. Provisional names are excluded after that resolution, including a
-provisional method of a stable class such as `Model.from_increment`. It reports
+provisional method of a stable class such as `Frame.stage`. It reports
 stable names that leave a facade's `__all__` and signature changes such as a
 removed, reordered or newly required parameter.
 

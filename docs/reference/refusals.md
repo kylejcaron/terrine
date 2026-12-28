@@ -270,21 +270,6 @@ Use typed, known filters and complete dimension histories.
 | --- | --- | --- | --- | --- |
 | `terrine.filter.unknown` | Stable | <code>Metric filters are unknown for {failed_count} requested rows. Provide the missing label history and resolve null or non-finite label values and filter values before exporting.</code> | `failed_count` | [terrine/semantic/rules.py](../../terrine/semantic/rules.py) |
 
-## increment
-
-Use the supported extra or a native Catalog.
-
-[Recovery guide](../guides/increment-compatibility.md)
-
-| Code | Tier | Message template | Interpolation fields | Declaration |
-| --- | --- | --- | --- | --- |
-| `terrine.increment.ambiguous_property` | Provisional | <code>Increment label {property!r} is ambiguous in event table {source!r}. Qualify the label with its event table name.</code> | `property`, `source` | [terrine/adapters/increment.py](../../terrine/adapters/increment.py) |
-| `terrine.increment.duplicate_yaml_key` | Provisional | <code>The increment YAML at {path!r} repeats key {key!r}. Keep one declaration for each key.</code> | `key`, `path` | [terrine/adapters/increment.py](../../terrine/adapters/increment.py) |
-| `terrine.increment.invalid_definitions` | Provisional | <code>Increment rejected the model definitions with code {upstream_code!r}. Correct the definitions according to that code before loading the model.</code> | `upstream_code` | [terrine/adapters/increment.py](../../terrine/adapters/increment.py) |
-| `terrine.increment.missing_extra` | Provisional | <code>The increment compatibility extra is required; install terrine[increment].</code> | None | [terrine/adapters/increment.py](../../terrine/adapters/increment.py) |
-| `terrine.increment.property_name_collision` | Provisional | <code>Increment label {name!r} conflicts with another name in the model. Give each label its own name before loading the model.</code> | `name` | [terrine/adapters/increment.py](../../terrine/adapters/increment.py) |
-| `terrine.increment.unsupported_definition` | Provisional | <code>The model cannot represent increment declaration {declaration!r}. Declare supported units, events, labels and metrics directly in the model.</code> | `declaration` | [terrine/adapters/increment.py](../../terrine/adapters/increment.py) |
-
 ## lifelines
 
 Use per-unit records to retain delayed-entry history.
