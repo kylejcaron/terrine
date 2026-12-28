@@ -7,9 +7,8 @@ SQL compilation or a familiar file extension does not prove that mapping.
 | Input | Status | Contract and evidence |
 | --- | --- | --- |
 | Native Catalog schema versions 2–4 | Verified on local DuckDB | Explicit source and metric bindings; v4 also stores formulas and population requirements |
-| `increment==0.1.0a2` | Verified for the documented dataset projection | [Versioned mapping and limits](increment-compatibility.md); [executed mapping/refusal tests](../../tests/compat/test_increment_semantics.py) |
-| Portable metric definitions v1 | Verified on local DuckDB | Use `Model.from_metric_definitions` for named measures, formulas and explicitly bound populations |
-| Other increment versions | Unverified | Use the tested optional release or provide a native Catalog |
+| Portable metric definitions v1 | Verified on local DuckDB | Use `Model.from_metric_definitions` for named measures, formulas and explicitly bound populations; [increment reads the same file](increment-compatibility.md#one-metrics-file-for-both) |
+| increment's own definition files | Unsupported mapping | [Move the metrics](increment-compatibility.md#if-you-used-modelfrom_increment) to portable metric definitions or a native Catalog |
 | MetricFlow/LookML and arbitrary semantic YAML | Unsupported mapping | No versioned lossless adapter exists; foreign fields fail native Catalog validation rather than becoming guessed metrics |
 | New reviewed dbt manifest-to-Catalog binding | Owner-gated, unimplemented | No new manifest reader or named dbt integration is supplied; bind an explicit native relation instead |
 
@@ -18,12 +17,6 @@ usable without increment. Catalog YAML is safely loaded and strictly validated;
 it is not a generic semantic-layer importer. Source SQL is admitted for the
 execution dialect, with native relation identity and function-ownership checks.
 No adapter may infer metrics, treatment, eligibility or coverage from names.
-
-`Model.from_increment(...)` imports its optional SDK only when requested. The
-adapter preserves the documented dataset definitions and refuses unsupported
-metric meanings with the existing shared temporal refusal. Preserving a metric
-or filter declaration is not proof of executable availability or transformed
-outcomes; the normal Design validation and completeness rules still apply.
 
 ## Metrics
 
@@ -79,9 +72,8 @@ connection or readiness. Bind it again with
 `tr.Model.from_catalog(model.to_catalog(), con=con, units=units, readiness=readiness)`.
 Native v3 catalogs continue to load without a declared eligible population.
 
-Use `Model.from_increment` for existing Increment SDK objects or native YAML.
-The metric definitions reader does not reinterpret Increment SQL, historical
-properties, exposure settings or transforms as portable declarations.
+For SQL relations, historical properties, minimums, maximums or distinct counts,
+which the portable format does not have, write a native Catalog.
 
 The [common-stack guide](common-stack-interop.md) covers bounded Arrow/dataframe
 handoffs and pinned Dataset metadata. The [backend matrix](backend-compatibility.md)

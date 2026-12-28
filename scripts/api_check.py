@@ -49,7 +49,6 @@ PROVISIONAL_NAMES: frozenset[str] = frozenset(
     {
         "terrine.spec.approx_distinct",
         "terrine.spec.approx_quantile",
-        "terrine.model.Model.from_increment",
         "terrine.Dataset",
         "terrine.frame.Frame.stage",
         "terrine.frame.Frame.expr",

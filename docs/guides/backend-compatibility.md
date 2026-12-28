@@ -50,7 +50,7 @@ orchestration or modeling libraries support that interpreter.
 | `airflow` | Airflow 3.3.2 / standard provider 1.20.1; [adapter tests](../../tests/adapters/test_airflow.py) |
 | `dagster` | Dagster 1.13.26; [adapter tests](../../tests/adapters/test_dagster.py) |
 | `dbt` | Core 1.10.13 / dbt-duckdb 1.9.6; [adapter tests](../../tests/adapters/test_dbt_core_after_build.py) |
-| `increment` | 0.1.0a2; [independent optional compatibility contract][increment] |
+| `increment` | 0.2.0a2; [the same results from a Terrine frame and from increment's own readers][increment] |
 | `sketches` | DataSketches 5.2 or later below 6; [sketch support/refusals][sketches] |
 | `doubleml`, `duckreg`, `lifelines`, `diff-diff` | Pinned downstream versions in `pyproject.toml`; [real library hand-offs][libraries] |
 | `dowhy` | 0.14 on Python **below 3.14 only**; dependency marker omits it on 3.14, not a promise of adapter availability |
@@ -134,8 +134,8 @@ by default, before source schema access, with
 backend name, for example `sqlite`), `operation="query"`,
 `status="unverified"` and a route naming `allow_unverified=True` and the
 verified engines. Pass `allow_unverified=True` to `Model.from_catalog`,
-`Model.from_tables` or `Model.from_increment` to admit read-only operations for
-that Model only; a second Model on the same connection needs its own consent,
+`Model.from_tables` or `Model.from_metric_definitions` to admit read-only operations
+for that Model only; a second Model on the same connection needs its own consent,
 and the choice must be a Boolean (`"true"` refuses with
 `terrine.model.invalid_binding`). Admission emits
 `terrine.UnverifiedBackendWarning`, a `UserWarning` subclass, once at the
@@ -801,7 +801,7 @@ retained capture or Arrow evidence does not disable unrelated work.
 | PyArrow | 23.0.1 | [Typed values, reserved semantic metadata, batches and Parquet][handoffs] |
 | pandas | 2.3.3 | [Arrow-backed nullable dtypes, exact decimal/timestamp values and nulls][handoffs] |
 | Polars | 1.44.2 | [Exact logical values and nulls through Arrow; string offset width may differ][handoffs] |
-| increment | 0.1.0a2 | [Documented optional dataset-definition projection][increment] |
+| increment | 0.2.0a2 | [A Terrine frame analyzed as it is; one metrics file read by both][increment] |
 | dbt Core / dbt-duckdb | 1.10.13 / 1.9.6 | Installed; existing orchestration regression only. New reviewed relation binding remains owner-gated and unimplemented |
 
 Consumer dataframes are not portable Terrine metadata containers. Preserve the
@@ -816,7 +816,7 @@ without increment; unsupported semantic mappings are listed separately in the
 [handoffs]: ../../integration/warehouse_execution/test_ml_staging_reads.py
 [exports]: ../../integration/warehouse_execution/test_ml_staging_exports.py
 [gates]: ../../tests/runtime/test_backend_capabilities.py
-[increment]: ../../tests/compat/test_increment_semantics.py
+[increment]: ../../integration/parity/test_increment_panel_parity.py
 
 [distribution]: ../../tests/integration/distribution_smoke.py
 [sketches]: ../../tests/temporal/test_sketches.py

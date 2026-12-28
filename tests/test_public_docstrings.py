@@ -30,7 +30,7 @@ def _public_objects() -> Iterator[tuple[str, object]]:
     for owner, names in (
         (Frame, ()),
         (terrine.Dataset, ("to_arrow_batches", "to_pyarrow", "to_pandas", "to_polars")),
-        (terrine.Model, ("from_tables", "from_catalog", "from_increment", "to_catalog")),
+        (terrine.Model, ("from_tables", "from_catalog", "to_catalog")),
         (terrine.Design, ("validate", "build", "describe", "snapshot")),
         (
             Frame,

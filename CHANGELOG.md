@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Breaking:** `Model.from_increment` and its `terrine.increment.*` refusal codes
+  are removed. It needed the `increment.semantics` module of increment 0.1, which
+  increment 0.2 does not have. Use `Model.from_metric_definitions(...)` for a metrics file that
+  both packages read, or `Model.from_catalog(...)` for SQL relations, historical
+  properties, minimums, maximums and distinct counts. To keep existing definitions,
+  save them once as a catalog with Terrine 0.1.0a6: see
+  [Using Terrine with increment](docs/guides/increment-compatibility.md#if-you-used-modelfrom_increment).
+- **Breaking:** the `increment` extra installs increment 0.2 (`>=0.2.0a2,<0.3`)
+  instead of 0.1. Its calls are new; pass a Terrine frame to `incr.analyze` as it is.
 - The package's Documentation link now opens the guides on GitHub. It pointed to
   a hosted site that was never published.
 

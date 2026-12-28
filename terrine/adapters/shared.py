@@ -58,13 +58,6 @@ _OPS: dict[str, FilterOp] = {
 }
 
 
-def _lower_additive(
-    event: str, aggregation: Literal["sum", "count"], *, filters: tuple[Filter, ...] = ()
-) -> Measure:
-    """Bind one exact window primitive with no native temporal override."""
-    return Measure(event=event, aggregation=aggregation, filters=filters)
-
-
 def _unsupported(metric: str, requirement: str):
     return _UNSUPPORTED.error(metric=metric, requirement=requirement, target="terrine")
 
@@ -261,8 +254,8 @@ def to_catalog(
             )
             for condition in conditions
         )
-        measures[name] = _lower_additive(
-            event, "count" if measure.count_rows else "sum", filters=filters
+        measures[name] = Measure(
+            event=event, aggregation="count" if measure.count_rows else "sum", filters=filters
         )
     properties: dict[str, Property] = {}
     dimensions: dict[str, Dimension] = {}

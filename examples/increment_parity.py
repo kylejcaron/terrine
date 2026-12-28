@@ -1,236 +1,214 @@
-"""Compare increment's public day-panel unit export with a DuckDB Terrine frame.
+"""Analyze the same experiment from a Terrine frame and from increment's own day table.
 
 Run with ``uv run python examples/increment_parity.py`` after installing the
-``increment`` and ``duckdb`` extras. The per-unit panel constructor accepts
-caller-bucketed event days; this example deliberately demonstrates the loss of
-intraday boundary precision alongside a day-aligned comparison.
+``increment`` and ``duckdb`` extras. Both sides start from the same raw exposures
+and orders. With exposures recorded by day the results are equal; the last
+section shows where an exposure at noon makes them differ.
 """
 
-from datetime import UTC, date, datetime
-from decimal import Decimal
+from datetime import UTC, datetime
 
 import ibis
+import increment as incr
 import pyarrow as pa
-from increment.frame import MetricSpec, from_unit_panel
 
-from terrine import Coverage, Model, UnitSource
-from terrine.spec import Design, FixedDate, agg
+import terrine as tr
+from terrine.spec import Design, EventAnchor, Treatment
 
-T0 = datetime(2025, 1, 3, tzinfo=UTC)
-UNITS = ("u1", "u2", "u3", "u4")
-DAYS = (date(2025, 1, 2), date(2025, 1, 3))
-EVENTS = (
-    ("u1", datetime(2025, 1, 2, 8, tzinfo=UTC), 5),
-    ("u1", datetime(2025, 1, 3, 0, tzinfo=UTC), 2),
-    ("u1", datetime(2025, 1, 3, 8, tzinfo=UTC), 3),
-    ("u1", datetime(2025, 1, 3, 12, tzinfo=UTC), 7),
-    ("u1", datetime(2025, 1, 3, 13, tzinfo=UTC), 11),
-    ("u2", datetime(2025, 1, 2, 8, tzinfo=UTC), 13),
-    ("u2", datetime(2025, 1, 3, 15, tzinfo=UTC), 17),
-    ("u3", datetime(2025, 1, 3, 16, tzinfo=UTC), 19),
+NOON_3, NOON_4 = (datetime(2025, 1, day, 12, tzinfo=UTC) for day in (3, 4))
+EXPOSURES = (
+    ("a1", "old", NOON_3),
+    ("a2", "old", NOON_3),
+    ("a3", "old", NOON_4),
+    ("a4", "old", NOON_4),  # never orders
+    ("b1", "new", NOON_3),
+    ("b2", "new", NOON_3),
+    ("b3", "new", NOON_4),
+    ("b4", "new", NOON_4),
 )
+# user, day of January, hour, amount, items; complete from January 1 through 5
 ORDERS = (
-    ("u1", datetime(2025, 1, 3, 8, tzinfo=UTC), 1),
-    ("u1", datetime(2025, 1, 3, 12, tzinfo=UTC), 2),
-    ("u1", datetime(2025, 1, 3, 14, tzinfo=UTC), 3),
-    ("u2", datetime(2025, 1, 3, 15, tzinfo=UTC), 4),
-    ("u3", datetime(2025, 1, 3, 16, tzinfo=UTC), 5),
+    ("a1", 2, 8, 5, 1),
+    ("a1", 3, 8, 3, 1),  # on the day of exposure, before noon
+    ("a1", 3, 12, 7, 2),  # at the instant of exposure
+    ("a1", 4, 9, 11, 3),  # the next day, less than 24 hours after exposure
+    ("a2", 1, 8, 13, 1),
+    ("a2", 3, 15, 17, 4),
+    ("a3", 4, 16, 19, 5),
+    ("b1", 3, 13, 30, 2),
+    ("b1", 5, 14, 12, 1),
+    ("b2", 2, 9, 8, 1),
+    ("b2", 3, 18, 10, 1),
+    ("b2", 4, 13, 21, 3),
+    ("b3", 3, 3, 4, 1),
+    ("b3", 4, 14, 25, 2),
+    ("b3", 5, 15, 9, 1),
+    ("b4", 4, 18, 6, 1),
 )
+# One row per user and complete day, with 0 where nothing happened. The covariate
+# is one value per user, so it repeats on each of the user's rows.
+DAY_TABLE = """
+WITH users AS (
+    SELECT user_id, variant, (seen_at AT TIME ZONE 'UTC')::DATE AS seen_on FROM exposures
+), daily AS (
+    SELECT user_id, (ordered_at AT TIME ZONE 'UTC')::DATE AS day,
+           SUM(amount) AS revenue, COUNT(*) AS orders, SUM(items) AS items
+    FROM orders GROUP BY ALL
+), grid AS (
+    SELECT user_id, variant, seen_on, day::DATE AS day
+    FROM users
+    CROSS JOIN range(DATE '2025-01-01', DATE '2025-01-06', INTERVAL 1 DAY) AS days(day)
+)
+SELECT user_id, variant, seen_on, day, COALESCE(revenue, 0) AS revenue,
+       COALESCE(orders, 0) AS orders, COALESCE(items, 0) AS items,
+       COALESCE(SUM(revenue) FILTER (WHERE day >= seen_on - 2 AND day < seen_on)
+                OVER (PARTITION BY user_id), 0) AS before
+FROM grid LEFT JOIN daily USING (user_id, day)
+ORDER BY user_id, day
+"""
 
 
-def _catalog() -> dict:
-    sources = {
-        "events": {
-            "relation": {"kind": "table", "name": "events"},
-            "time": "event_ts",
-            "units": {"user": "unit_id"},
-            "events": ["amount"],
-            "properties": [],
-            "dimensions": [],
-        },
-        "orders": {
-            "relation": {"kind": "table", "name": "orders"},
-            "time": "order_ts",
-            "units": {"user": "unit_id"},
-            "events": ["items"],
-            "properties": [],
-            "dimensions": [],
-        },
-    }
-    measures = {
-        "pre_revenue": {"event": "amount", "aggregation": "sum"},
-        "post_revenue": {"event": "amount", "aggregation": "sum"},
-        "long_revenue": {"event": "amount", "aggregation": "sum"},
-        "post_items": {"event": "items", "aggregation": "sum"},
-        "post_orders": {"event": "items", "aggregation": "count"},
-    }
-    metrics = {name: {"kind": "mean", "unit": "user", "measure": name} for name in measures}
-    return {
-            "schema_version": 3,
-            "day_boundary": "UTC",
-            "dialect": "duckdb",
-            "sources": sources,
-            "events": {
-                "amount": {"source": "events", "column": "amount"},
-                "items": {"source": "orders", "column": "items"},
-            },
-            "properties": {},
-            "dimensions": {},
-            "measures": measures,
-            "metrics": metrics,
-        }
-
-
-def _increment_source():
-    revenue = {(unit, day): 0 for unit in UNITS for day in DAYS}
-    order_count = {(unit, day): 0 for unit in UNITS for day in DAYS}
-    items = {(unit, day): 0 for unit in UNITS for day in DAYS}
-    for unit, timestamp, amount in EVENTS:
-        revenue[(unit, timestamp.date())] += amount
-    for unit, timestamp, value in ORDERS:
-        key = (unit, timestamp.date())
-        order_count[key] += 1
-        items[key] += value
-    pre_revenue = {
-        unit: sum(
-            amount
-            for row_unit, timestamp, amount in EVENTS
-            if row_unit == unit and timestamp.date() == DAYS[0]
-        )
-        for unit in UNITS
-    }
-    panel = pa.table(
-        {
-            "unit_id": [unit for unit in UNITS for _ in DAYS],
-            "group": ["all"] * (len(UNITS) * len(DAYS)),
-            "date": [day for _unit in UNITS for day in DAYS],
-            "exposure_date": [date(2025, 1, 3)] * (len(UNITS) * len(DAYS)),
-            "revenue": [revenue[(unit, day)] for unit in UNITS for day in DAYS],
-            "order_count": [order_count[(unit, day)] for unit in UNITS for day in DAYS],
-            "items": [items[(unit, day)] for unit in UNITS for day in DAYS],
-            "pre_revenue": [pre_revenue[unit] for unit in UNITS for _ in DAYS],
-        }
+def connect():
+    """Load the raw tables into an in-memory DuckDB."""
+    con = ibis.duckdb.connect()
+    users, variants, seen_at = zip(*EXPOSURES, strict=True)
+    con.create_table(
+        "exposures",
+        pa.table(
+            {
+                "user_id": users,
+                "variant": variants,
+                "seen_at": seen_at,
+                "seen_midnight": [at.replace(hour=0) for at in seen_at],
+            }
+        ),
     )
-    source = from_unit_panel(
-        panel,
-        unit="unit_id",
-        group="group",
-        date="date",
-        control="all",
-        exposure_date="exposure_date",
-        observation_end=date(2025, 1, 4),
-        metrics=[
-            MetricSpec(name="revenue", value_column="revenue"),
-            MetricSpec(name="orders", value_column="order_count"),
-            MetricSpec(name="rate", type="ratio", numerator="revenue", denominator="items"),
-            MetricSpec(name="long_revenue", value_column="revenue", window_days=3),
-        ],
+    users, days, hours, amounts, items = zip(*ORDERS, strict=True)
+    con.create_table(
+        "orders",
+        pa.table(
+            {
+                "user_id": users,
+                "ordered_at": [
+                    datetime(2025, 1, day, hour, tzinfo=UTC)
+                    for day, hour in zip(days, hours, strict=True)
+                ],
+                "amount": amounts,
+                "items": items,
+            }
+        ),
     )
-    metrics_by_name = {metric.name: metric for metric in source.context.metrics}
-    return source, metrics_by_name
+    return con
+
+
+def terrine_frame(con, *, exposed: str, outcomes: dict) -> pa.Table:
+    """One row per user, with the ``exposed`` column as t0."""
+    model = tr.Model.from_tables(
+        con,
+        units={"user": tr.UnitSource("exposures", "user_id")},
+        events={
+            "exposures": tr.Events(
+                "exposures",
+                time=exposed,
+                key="user_id",
+                labels=("variant",),
+                metrics={"exposures": tr.count()},
+                complete=("2025-01-01", "2025-01-05"),
+            ),
+            "orders": tr.Events(
+                "orders",
+                time="ordered_at",
+                key="user_id",
+                metrics={
+                    "orders": tr.count(),
+                    "revenue": tr.sum("amount"),
+                    "items": tr.sum("items"),
+                },
+                complete=("2025-01-01", "2025-01-05"),
+            ),
+        },
+    )
+    design = Design(
+        "user",
+        EventAnchor("exposures"),
+        treatment=Treatment("variant", known_at_t0=True),
+        features={"before": tr.agg("revenue", window=("-2d", "0d"))},
+        outcomes=outcomes,
+    )
+    return design.build(model).to_pyarrow()
+
+
+def day_frame(con) -> pa.Table:
+    """Windows from midnight of the day of exposure, which is how increment counts days."""
+    return terrine_frame(
+        con,
+        exposed="seen_midnight",
+        outcomes={
+            "revenue": tr.agg("revenue", window=("0d", "2d")),
+            "orders": tr.agg("orders", window=("0d", "2d")),
+            "items": tr.agg("items", window=("0d", "2d")),
+            "revenue_3d": tr.agg("revenue", window=("0d", "3d")),
+        },
+    )
+
+
+def noon_frame(con) -> pa.Table:
+    """The 24 hours from each user's exposure at noon."""
+    return terrine_frame(
+        con, exposed="seen_at", outcomes={"revenue": tr.agg("revenue", window=("0d", "1d"))}
+    )
+
+
+def day_table(con) -> pa.Table:
+    """The table increment reads without Terrine: one row per user and day."""
+    return con.sql(DAY_TABLE).to_pyarrow()
+
+
+def metrics(days: int | None = None) -> list[incr.Metric]:
+    """The two-day metrics; a day table still needs the window, a Terrine frame has applied it."""
+    return [
+        incr.mean("revenue", days=days),
+        incr.mean("orders", days=days),
+        incr.ratio("revenue", "items", days=days),
+        incr.mean("revenue", covariate="before", name="adjusted", days=days),
+    ]
+
+
+FROM_FRAME = incr.Spec(unit="unit", arm="treatment", control="old")
+FROM_DAYS = incr.Spec(unit="user_id", arm="variant", control="old", date="day", exposed="seen_on")
 
 
 def main() -> None:
-    con = ibis.duckdb.connect()
+    con = connect()
     try:
-        con.create_table("units", pa.table({"unit_id": list(UNITS)}))
-        con.create_table(
-            "events",
-            pa.table(
-                {
-                    "unit_id": [row[0] for row in EVENTS],
-                    "event_ts": [row[1] for row in EVENTS],
-                    "amount": [row[2] for row in EVENTS],
-                }
-            ),
-        )
-        con.create_table(
-            "orders",
-            pa.table(
-                {
-                    "unit_id": [row[0] for row in ORDERS],
-                    "order_ts": [row[1] for row in ORDERS],
-                    "items": [row[2] for row in ORDERS],
-                }
-            ),
-        )
-        model = Model.from_catalog(
-            _catalog(),
-            con=con,
-            readiness={
-                "events": Coverage("2025-01-01", "2025-01-04"),
-                "orders": Coverage("2025-01-02", "2025-01-03"),
-            },
-            units={"user": UnitSource("units", "unit_id")},
-        )
-        terrine_frame = (
-            Design(
-                "user",
-                FixedDate(T0),
-                features={"pre_revenue": agg("pre_revenue", window=("-1d", "0d"))},
-                outcomes={
-                    "post_revenue": agg("post_revenue", window=("0d", "1d")),
-                    "post_orders": agg("post_orders", window=("0d", "1d")),
-                    "post_items": agg("post_items", window=("0d", "1d")),
-                    "long_revenue": agg("long_revenue", window=("0d", "3d")),
-                },
-            )
-            .build(model)
-            .materialize()
-        )
-        terrine_rows = {row["unit"]: row for row in terrine_frame.table.to_pylist()}
-        increment_source, metrics = _increment_source()
-        increment_outputs = {
-            "revenue": increment_source.unit_frame(
-                metrics["revenue"], covariates=("pre_revenue",)
-            ).to_pylist(),
-            "orders": increment_source.unit_frame(metrics["orders"]).to_pylist(),
-            "ratio": increment_source.unit_frame(metrics["rate"]).to_pylist(),
-        }
-        incomplete_moments = increment_source.moments(metrics["long_revenue"], grain="total")
-        assert incomplete_moments == []
-        print(
-            "increment 3-day total moments: [] (all units censored at the supplied observation_end)"
-        )
-        by_metric = {
-            name: {row["unit_id"]: row for row in rows} for name, rows in increment_outputs.items()
-        }
-        for unit in UNITS:
-            output = terrine_rows[unit]
-            revenue = by_metric["revenue"][unit]
-            orders = by_metric["orders"][unit]
-            ratio = by_metric["ratio"][unit]
-            assert output["pre_revenue"] == revenue["pre_revenue"]
-            assert output["post_revenue"] == revenue["y"] == ratio["y"]
-            assert output["post_orders"] == orders["y"]
-            assert output["post_items"] == ratio["y_den"]
-            print(
-                f"{unit}: pre={output['pre_revenue']!r}; "
-                f"revenue={output['post_revenue']!r}; orders={output['post_orders']!r}; "
-                f"ratio=({ratio['y']!r}, {ratio['y_den']!r}); "
-                f"long_outcome={output['long_revenue']!r}"
-            )
-        # Same daily panel, later exact instant: the 08:00 amount is in
-        # increment's day-0 bucket but precedes Terrine's noon t0.
-        noon_frame = (
-            Design(
-                "user",
-                FixedDate(datetime(2025, 1, 3, 12, tzinfo=UTC)),
-                outcomes={"from_noon": agg("post_revenue", window=("0d", "1d"))},
-            )
-            .build(model)
-            .materialize()
-        )
-        noon_u1 = next(row for row in noon_frame.table.to_pylist() if row["unit"] == "u1")
-        increment_u1 = by_metric["revenue"]["u1"]["y"]
-        print(
-            "day-grain boundary: increment u1 day-0 revenue="
-            f"{increment_u1!r}; Terrine noon-to-next-day revenue="
-            f"{noon_u1['from_noon']!r}; "
-            f"difference={Decimal(str(increment_u1)) - noon_u1['from_noon']!r}"
-        )
+        frame, days = day_frame(con), day_table(con)
+        noon = noon_frame(con)
     finally:
         con.disconnect()
+
+    print("Two days from exposure, from the Terrine frame:")
+    print(incr.analyze(frame, FROM_FRAME, metrics=metrics()))
+    print("\nTwo days from exposure, from the day table:")
+    print(incr.analyze(days, FROM_DAYS, metrics=metrics(days=2)))
+
+    print("\nThree days, which only users exposed on January 3 have completed:")
+    for row in frame.select(["unit", "revenue_3d", "revenue_3d__reason"]).to_pylist():
+        print(" ", *row.values())
+    skipping = [incr.mean("revenue_3d", missing="skip")]
+    print(incr.analyze(frame, FROM_FRAME, metrics=skipping))
+    print(incr.analyze(days, FROM_DAYS, metrics=[incr.mean("revenue", days=3)]))
+
+    print("\nAverage revenue of one day when exposure is at noon:")
+    for name, result in {
+        "24 hours from noon (Terrine)": incr.analyze(
+            noon, FROM_FRAME, metrics=[incr.mean("revenue")]
+        ),
+        "day of exposure (day table)": incr.analyze(
+            days, FROM_DAYS, metrics=[incr.mean("revenue", days=1)]
+        ),
+    }.items():
+        (row,) = result.rows
+        print(f"  {name}: old {row.control}, new {row.treatment}")
 
 
 if __name__ == "__main__":

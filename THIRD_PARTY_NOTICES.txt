@@ -135,7 +135,7 @@ Optional definitions and sketches
 
 Package: increment
 Extra: increment
-Version inspected: 0.1.0a2
+Version inspected: 0.2.0a2
 License: Apache-2.0
 Source: https://github.com/kylejcaron/increment
 License artifacts: LICENSE and NOTICE in the installed distribution.
